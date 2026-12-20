@@ -1,7 +1,8 @@
-"""Entry point for GTA 6 Enhanced Save Manager (VODKA v0.8.1 / LARP Standalone)."""
+"""Entry point for GTA 6 Enhanced Save Manager v2.0.0 (In-Game-First + Optional Companion)."""
 from __future__ import annotations
 
 import argparse
+import ctypes
 import json
 import sys
 from pathlib import Path
@@ -14,6 +15,23 @@ from core.logging_setup import setup_logging
 from core.models import AppConfig
 from core.paths import detect_environment
 from ui.app import SaveManagerApp
+from ui.theme import set_windows_app_id
+from version import APP_ID, __version__
+
+ERROR_ALREADY_EXISTS = 183
+
+
+def _acquire_single_instance_mutex(name: str = "Local\\GTA6EnhancedSaveManagerV2"):
+    """Prevent duplicate background processes when launched by both VODKA mod & shortcut."""
+    try:
+        k32 = ctypes.windll.kernel32
+        handle = k32.CreateMutexW(None, False, name)
+        if handle and k32.GetLastError() == ERROR_ALREADY_EXISTS:
+            k32.CloseHandle(handle)
+            return None
+        return handle
+    except Exception:
+        return True
 
 
 def load_or_create_config(base_dir: Path, detected_save_root: str, detected_vodka_exe: str) -> AppConfig:
@@ -38,11 +56,26 @@ def load_or_create_config(base_dir: Path, detected_save_root: str, detected_vodk
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="GTA 6 Enhanced Save Manager (VODKA v0.8.1)")
+    parser = argparse.ArgumentParser(description=f"GTA 6 Enhanced Save Manager v{__version__}")
+    parser.add_argument(
+        "--in-game",
+        action="store_true",
+        help="Start in V2 In-Game-First Mode (hides optional desktop companion window until requested via F2 menu).",
+    )
+    parser.add_argument(
+        "--companion",
+        action="store_true",
+        help="Open the optional Desktop Companion App window immediately on startup.",
+    )
+    parser.add_argument(
+        "--watch-game",
+        action="store_true",
+        help="Auto-exit cleanly once vodka.exe closes (used when loaded by GTA6SaveManager.asi).",
+    )
     parser.add_argument(
         "--self-test",
         action="store_true",
-        help="Launch GUI, toggle overlay, run read-only checks, and exit cleanly (0 = success).",
+        help="Run automated V2 GUI + In-Game Menu + 3s Warning HUD + Decoder verification and exit.",
     )
     parser.add_argument(
         "--no-recovery-popup",
@@ -51,32 +84,57 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    # Set custom Windows 11 AppUserModelID BEFORE Tk creates any window (ensures custom taskbar icon!)
+    set_windows_app_id(APP_ID)
+
+    mutex = None
+    if not args.self_test:
+        mutex = _acquire_single_instance_mutex()
+        if mutex is None:
+            return 0
+
     logger = setup_logging(BASE_DIR / "logs")
     env = detect_environment()
-    logger.info("Detected runtime=%s save_root=%s vodka_exe=%s", env.runtime_name, env.save_root, env.vodka_exe)
+    logger.info(
+        "Starting v%s | runtime=%s save_root=%s vodka_exe=%s in_game=%s watch_game=%s",
+        __version__,
+        env.runtime_name,
+        env.save_root,
+        env.vodka_exe,
+        args.in_game,
+        args.watch_game,
+    )
 
     config = load_or_create_config(BASE_DIR, env.save_root, env.vodka_exe)
+    in_game_only = bool(args.in_game) if (args.in_game or args.companion) else bool(config.start_in_game_only)
+    if args.self_test:
+        in_game_only = False
 
     app = SaveManagerApp(
         base_dir=BASE_DIR,
         env=env,
         config=config,
-        show_recovery_popup=not (args.self_test or args.no_recovery_popup),
+        in_game_only=in_game_only,
+        watch_game=bool(args.watch_game),
+        show_recovery_popup=not (args.self_test or args.no_recovery_popup or in_game_only),
     )
 
     if args.self_test:
         def _finish_self_test() -> None:
             app.overlay.show()
             app.root.update()
-            assert app.overlay.is_visible, "Overlay failed to display"
+            assert app.overlay.is_visible, "V2 In-Game Menu failed to open"
+            app.warning_banner.update_countdown(3)
+            app.root.update()
+            app.warning_banner.hide()
             app.overlay.hide()
             app.root.update()
             diag = app.hook_trigger.diagnose()
             issues = app.manager.run_session_recovery_check()
             print(
-                f"SELF_TEST_OK | runtime={env.runtime_name} | save_root={config.active_save_root} | "
-                f"backend={app.autosave.active_backend_id} | hook={diag.mode_summary} | "
-                f"recovery_slots={len(issues)}"
+                f"SELF_TEST_V2_OK | version=v{__version__} | runtime={env.runtime_name} | "
+                f"backend={app.autosave.active_backend_id} | warn_3s={app.autosave.warning_enabled}({app.autosave.warning_seconds}s) | "
+                f"hook={diag.mode_summary} | recovery_slots={len(issues)}"
             )
             app.shutdown()
 

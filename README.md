@@ -1,33 +1,24 @@
-# GTA 6 Enhanced Save Manager (VODKA v0.8.1 / LARP)
+# GTA 6 Enhanced Save Manager **v2.0.0** (VODKA v0.8.1 / LARP)
 
 Standalone, safety-first Save Manager mod for **GTA 6 PC (VODKA v0.8.1 & LARP)** on Windows 11.
-Installed cleanly in `D:\GTA6\GTA6_mods\GTA6SaveManager` — completely isolated from `C:\Users\Louis\AppData\Local\VODKA` so nothing interferes with `vodka-launcher.exe`.
+Repository: [Observe-1/gta6-auto-n-save-manager](https://github.com/Observe-1/gta6-auto-n-save-manager)
 
-## Launch
-Double-click **`Start-Save-Manager.cmd`** (or run `python main.py`).
+## What's New in v2.0.0
+- **In-Game-First Experience (`F2` / `LB + D-Pad Down`):** Full tabbed In-Game Menu (`Saves & Info`, `★ Favorites`, `⏱ Autosave`, `🗑 Restore Bin`, `⚙ Settings`, `ℹ About`) — the Desktop Companion App is now completely optional.
+- **Native VODKA Mods Section Plugin (`GTA6SaveManager.asi`):** Installs cleanly into VODKA's official `mods/` subfolder (`%LOCALAPPDATA%\VODKA\mods\GTA6SaveManager.asi`) so it appears directly in VODKA Launcher's **Mods** tab with an On/Off switch and auto-starts with `vodka.exe` (and auto-exits when the game closes!).
+- **Full Read-Only Save Decoding (No More "Unavailable for this build"):** Decodes VODKA v0.8.1 `ASAV` v2 / `JSAV` v3 saves read-only (AES-256-CTR + LZ4) to show real **Money** (Cash / Bank / Stash / Family Savings), **Total Playtime**, **Location / Leonida Region + Coordinates**, **Health / Armor / In-Game Clock**, **Owned Garage Vehicles** (334-model catalog), and **Outfits**.
+- **3-Second Pre-Autosave HUD Warning:** Configurable non-focus-stealing countdown banner (`3... 2... 1... — Release movement/combat keys`) before Safe Mode pauses to save.
+- **Open in File Explorer Buttons:** One-click `📂 Open Save Folder`, `📂 Open Archive Folder`, and `📂 Open VODKA Mods Folder` buttons in both the In-Game Menu and Companion App.
+- **Custom App Icon & Versioned About Page:** Custom Vice/Leonida `.ico`/`.png` icon applied to Windows taskbar, shortcuts, and windows, plus a versioned `ℹ About` tab (`v2.0.0`).
 
-## Features
-- **Phase 1 — Core Save Manager (`core/`)**
-  - Unlimited archived save slots (`#001`, `#002`, …) grouped into `Manual`, `Mission Backup`, `Autosave (Rotating)`, `Pre-Swap Backup`, `Imported`, and `★ Favorites`.
-  - Auto-detection of VODKA v0.8.1 save paths via `launcher-config.json` + manual folder picker (`+` button).
-  - Real-time debounced file watcher archiving every new save/autosave with **SHA-256 verification**.
-  - Atomic copy/swap when activating an archived save (always backs up the currently active live slot first; never mutates raw binary save files).
-  - Sidecar SQLite + JSON metadata store (`data/save_manager.db`): custom names, free-text notes, color-coded tags (`Story`, `Free Roam`, `100% Grind`, `Experimental`, `Heist Choice`, `Milestone`), Favorites & Lock overwrite/delete protection.
-  - Explicit Confirm-Before-Delete dialog + Soft-Delete **Restore Bin** (30-day / last-20 retention).
-  - One-click **Snapshot Now**, verifiable **Export / Import `.zip`**, Disk Usage Monitor + safe Prune Unlocked Autosaves, and startup **Session Recovery Check**.
-- **Phase 2 — Read-Only Extended Save Info (`parser/`)**
-  - Modular `ISaveParser` plugin layer with verified **VODKA v0.8.1 `ASAV` v2** + Xbox Connected Storage parsing.
-  - Extracts mission/chapter title, completion %, save timestamp, slot index, autosave flag, compressed/uncompressed payload size, progression flags, and internal checksums.
-  - Graceful `Unavailable for this build` fallback for encrypted inner payload fields or future binary format changes.
-  - Side-by-side **Compare / Diff** view between any two saves.
-- **Phase 3 — Configurable Timed Autosave (`autosave/`)**
-  - Prominent global **Autosave On/Off** switch in UI, Overlay, and optional `F8` hotkey.
-  - Presets (`2`, `5`, `10`, `15`, `30` min + custom integer minutes; default `5 min`), live countdown, and state indicator (`Idle`, `Waiting for Safe State`, `Saving`, `Skipped - Busy`, `Disabled`).
-  - Dedicated **Rotating Autosave Pool** (default cap: `15`) that never touches Manual or Favorited/Locked saves.
-  - **Safe Mode** external pause-menu backend (`vodka.exe` focus check + active-input guard) + toast/sound notifications.
-- **Phase 4 — In-Game Overlay & Silent Hook Bridge (`overlay/`)**
-  - Lightweight translucent borderless overlay toggled by **`F2`** or Xbox controller **`LB + D-Pad Down`**.
-  - `VodkaHookTrigger` bridge + C++20 DLL source (`overlay/native_hook/`) with strict `vodka.exe` PE/SHA-256 verification and automatic fallback to Safe Mode whenever internal offsets are unverified.
+## How to Use
+1. **Automatic via VODKA Mods Section (Recommended):**
+   - Run `Install-VODKA-Mod.cmd` (or click **Install** in Settings).
+   - Open **VODKA Launcher → Mods** and ensure `GTA6SaveManager.asi` is enabled.
+   - Launch GTA 6 normally — press **`F2`** or **`LB + D-Pad Down`** anytime in-game!
+2. **Manual / Optional Companion App:**
+   - **In-Game Mode:** Double-click `GTA 6 Save Manager (In-Game).lnk` or `Start-Save-Manager.cmd`.
+   - **Optional Desktop Companion App:** Double-click `GTA 6 Save Manager (Companion).lnk` or `Start-Companion-App.cmd` (or click **Companion App** inside the `F2` In-Game Menu).
 
 ## Running Unit Tests
-Run **`Run-Tests.cmd`** (all tests run exclusively against isolated temporary mock save directories and read-only backups — never touching live saves).
+Run **`Run-Tests.cmd`** — all tests execute against isolated mock saves and read-only backups without ever touching live game saves.

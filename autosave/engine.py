@@ -1,9 +1,11 @@
-"""Configurable Timed Autosave Engine with countdown, state machine,
-dedicated rotating pool archiving, automatic backend fallback, and notifications.
+"""Configurable Timed Autosave Engine with 3-second pre-save key-release warning,
+countdown, state machine, dedicated rotating pool archiving, automatic backend fallback,
+and notifications.
 """
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 from dataclasses import dataclass
@@ -34,7 +36,8 @@ class TimedAutosaveEngine:
     Background timer scheduler that manages:
       - Global On/Off switch
       - Configurable interval (presets 2/5/10/15/30 min + custom integer minutes; default 5)
-      - Live countdown & state indicator (Idle, Waiting for Safe State, Saving, Skipped - Busy, Disabled)
+      - Optional 3-second Pre-Autosave Warning HUD countdown so the player can release movement/combat keys
+      - Live countdown & state indicator (Idle, Warning, Waiting for Safe State, Saving, Skipped - Busy, Disabled)
       - Dedicated Rotating Autosave Pool (default cap 15; never touches Manual/Favorites/Locked)
       - Automatic fallback from Silent DLL Hook -> Safe Mode if hook signature verification fails
     """
@@ -47,7 +50,8 @@ class TimedAutosaveEngine:
         on_notify: Optional[Callable[[AutosaveEvent], None]] = None,
         on_state_change: Optional[Callable[[], None]] = None,
         on_archived: Optional[Callable[[SaveRecord], None]] = None,
-        tick_seconds: float = 0.5,
+        on_warning_tick: Optional[Callable[[int], None]] = None,
+        tick_seconds: float = 0.25,
     ):
         self.manager = manager
         self.safe_trigger = safe_trigger
@@ -55,6 +59,7 @@ class TimedAutosaveEngine:
         self._on_notify = on_notify
         self._on_state_change = on_state_change
         self._on_archived = on_archived
+        self._on_warning_tick = on_warning_tick
         self._tick_seconds = tick_seconds
 
         self._lock = threading.RLock()
@@ -63,6 +68,10 @@ class TimedAutosaveEngine:
 
         self._enabled: bool = bool(manager.config.autosave_enabled)
         self._interval_minutes: int = max(1, int(manager.config.autosave_interval_minutes or 5))
+        self._warning_enabled: bool = bool(manager.config.autosave_warning_enabled)
+        self._warning_seconds: int = max(1, min(10, int(manager.config.autosave_warning_seconds or 3)))
+        self._last_warn_displayed: int = 0
+
         self._state: AutosaveState = AutosaveState.IDLE if self._enabled else AutosaveState.DISABLED
         self._seconds_remaining: float = float(self._interval_minutes * 60)
         self._last_autosave_at: Optional[str] = None
@@ -71,7 +80,6 @@ class TimedAutosaveEngine:
         self._active_trigger: IAutosaveTrigger = self._resolve_trigger()
 
     def _resolve_trigger(self) -> IAutosaveTrigger:
-        """Select requested backend, falling back cleanly to Safe Mode if Silent Hook is unavailable."""
         preferred = (self.manager.config.autosave_backend or "safe_mode").lower()
         if preferred == "silent_hook" and self.hook_trigger is not None:
             avail, reason = self.hook_trigger.is_available()
@@ -107,6 +115,16 @@ class TimedAutosaveEngine:
             return self._interval_minutes
 
     @property
+    def warning_enabled(self) -> bool:
+        with self._lock:
+            return self._warning_enabled
+
+    @property
+    def warning_seconds(self) -> int:
+        with self._lock:
+            return self._warning_seconds
+
+    @property
     def state(self) -> AutosaveState:
         with self._lock:
             return self._state
@@ -114,7 +132,7 @@ class TimedAutosaveEngine:
     @property
     def seconds_remaining(self) -> int:
         with self._lock:
-            return max(0, int(round(self._seconds_remaining)))
+            return max(0, int(math.ceil(self._seconds_remaining)))
 
     @property
     def last_autosave_at(self) -> Optional[str]:
@@ -151,6 +169,7 @@ class TimedAutosaveEngine:
     def set_enabled(self, enabled: bool) -> None:
         with self._lock:
             self._enabled = bool(enabled)
+            self._last_warn_displayed = 0
             self.manager.config.autosave_enabled = self._enabled
             self.manager.save_config()
             if self._enabled:
@@ -161,6 +180,7 @@ class TimedAutosaveEngine:
             else:
                 self._state = AutosaveState.DISABLED
                 self._last_message = "Autosave disabled"
+        self._emit_warning(0)
         self._emit_state()
         logger.info("Autosave toggled: enabled=%s", self._enabled)
 
@@ -173,11 +193,27 @@ class TimedAutosaveEngine:
         clamped = max(1, min(240, int(minutes)))
         with self._lock:
             self._interval_minutes = clamped
+            self._last_warn_displayed = 0
             self.manager.config.autosave_interval_minutes = clamped
             self.manager.save_config()
             self._seconds_remaining = float(clamped * 60)
             if self._enabled:
                 self._last_message = f"Interval updated to {clamped} min"
+        self._emit_warning(0)
+        self._emit_state()
+
+    def set_warning_options(self, enabled: bool, seconds: int = 3) -> None:
+        clamped = max(1, min(10, int(seconds)))
+        with self._lock:
+            self._warning_enabled = bool(enabled)
+            self._warning_seconds = clamped
+            self.manager.config.autosave_warning_enabled = self._warning_enabled
+            self.manager.config.autosave_warning_seconds = clamped
+            self.manager.save_config()
+            if not self._warning_enabled:
+                self._last_warn_displayed = 0
+        if not self._warning_enabled:
+            self._emit_warning(0)
         self._emit_state()
 
     def set_pool_limit(self, limit: int) -> None:
@@ -208,6 +244,13 @@ class TimedAutosaveEngine:
             except Exception:
                 pass
 
+    def _emit_warning(self, seconds_left: int) -> None:
+        if self._on_warning_tick:
+            try:
+                self._on_warning_tick(seconds_left)
+            except Exception:
+                pass
+
     def _notify(self, level: str, title: str, message: str) -> None:
         if self.manager.config.autosave_sound:
             sound_kind = "success" if level == "success" else ("warn" if level in ("warn", "error") else "skip")
@@ -234,8 +277,10 @@ class TimedAutosaveEngine:
         return {it.slot_id: (it.container_version, it.signature) for it in items}
 
     def trigger_once_now(self, *, archive_latest_on_success: bool = True) -> TriggerResult:
-        """Execute a single timed autosave cycle immediately (also used by unit tests)."""
+        """Execute a single timed autosave cycle immediately."""
+        self._emit_warning(0)
         with self._lock:
+            self._last_warn_displayed = 0
             self._active_trigger = self._resolve_trigger()
             trigger = self._active_trigger
             self._state = AutosaveState.WAITING_SAFE
@@ -311,7 +356,6 @@ class TimedAutosaveEngine:
         return res
 
     def _archive_changed_autosave(self, before_sigs: dict) -> Optional[SaveRecord]:
-        """Archive the newly changed (or most recent) live save into the Rotating Autosave Pool."""
         root = self.manager.active_save_root
         if not root or not root.exists():
             return None
@@ -340,24 +384,43 @@ class TimedAutosaveEngine:
             return None
 
     def tick(self, elapsed_seconds: float) -> Optional[TriggerResult]:
-        """Advance countdown by `elapsed_seconds` (deterministic entry point for tests and loop)."""
+        """Advance countdown by `elapsed_seconds`, firing pre-save warning ticks before saving."""
         should_fire = False
+        warn_to_emit: Optional[int] = None
+        should_beep = False
+
         with self._lock:
             if not self._enabled:
                 self._state = AutosaveState.DISABLED
                 return None
             if self._state == AutosaveState.SAVING:
                 return None
+
             self._seconds_remaining -= elapsed_seconds
             if self._seconds_remaining <= 0:
                 should_fire = True
-            elif self._state == AutosaveState.SKIPPED_BUSY and self._seconds_remaining < (
-                self._interval_minutes * 60 - 5
-            ):
-                self._state = AutosaveState.IDLE
+            else:
+                if self._warning_enabled and self._seconds_remaining <= float(self._warning_seconds):
+                    sec_left = max(1, int(math.ceil(self._seconds_remaining)))
+                    self._state = AutosaveState.WARNING
+                    self._last_message = f"Autosaving in {sec_left}s — release movement/combat keys!"
+                    if sec_left != self._last_warn_displayed:
+                        self._last_warn_displayed = sec_left
+                        warn_to_emit = sec_left
+                        should_beep = bool(self.manager.config.autosave_sound)
+                elif self._state == AutosaveState.SKIPPED_BUSY and self._seconds_remaining < (
+                    self._interval_minutes * 60 - 5
+                ):
+                    self._state = AutosaveState.IDLE
 
         if should_fire:
             return self.trigger_once_now()
+
+        if warn_to_emit is not None:
+            if should_beep:
+                play_sound("skip")
+            self._emit_warning(warn_to_emit)
+
         self._emit_state()
         return None
 

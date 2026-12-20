@@ -35,7 +35,7 @@ class SaveInfoPanel(tk.Frame):
         on_export: Callable[[str], None],
         on_delete: Callable[[str], None],
     ):
-        super().__init__(parent, bg=COLORS["surface"], width=360)
+        super().__init__(parent, bg=COLORS["surface"], width=395)
         self.pack_propagate(False)
 
         self._current_id: Optional[str] = None
@@ -97,7 +97,7 @@ class SaveInfoPanel(tk.Frame):
         self._scroll_inner.bind(
             "<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all"))
         )
-        canvas.create_window((0, 0), window=self._scroll_inner, anchor="nw", width=338)
+        canvas.create_window((0, 0), window=self._scroll_inner, anchor="nw", width=372)
         canvas.configure(yscrollcommand=sb.set)
         canvas.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
@@ -179,7 +179,7 @@ class SaveInfoPanel(tk.Frame):
             tk.Label(
                 row,
                 text=label,
-                width=16,
+                width=19,
                 anchor="w",
                 bg=COLORS["surface_alt"],
                 fg=COLORS["text_muted"],
@@ -192,7 +192,7 @@ class SaveInfoPanel(tk.Frame):
                 bg=COLORS["surface_alt"],
                 fg=COLORS["text"],
                 font=FONTS["small"],
-                wraplength=185,
+                wraplength=195,
                 justify="left",
             )
             val_lbl.pack(side="left", fill="x", expand=True)
@@ -257,7 +257,21 @@ class SaveInfoPanel(tk.Frame):
 
         set_val("mission", info.chapter_or_mission or rec.mission_name or UNAVAILABLE_LABEL)
         set_val("completion", info.format_completion(), COLORS["green"] if info.completion_pct is not None else None)
-        set_val("money", info.format_money())
+        money_txt = info.format_money()
+        mb = info.raw_fields.get("money_breakdown")
+        if info.money is not None and isinstance(mb, dict):
+            parts = []
+            if mb.get("pocket"):
+                parts.append(f"Cash ${mb['pocket']:,}")
+            if mb.get("bank"):
+                parts.append(f"Bank ${mb['bank']:,}")
+            if mb.get("stash"):
+                parts.append(f"Stash ${mb['stash']:,}")
+            if mb.get("savings"):
+                parts.append(f"Savings ${mb['savings']:,}")
+            if parts:
+                money_txt = f"{money_txt} ({', '.join(parts)})"
+        set_val("money", money_txt, COLORS["green"] if info.money is not None else None)
         set_val("location", info.in_game_location or rec.in_game_location or UNAVAILABLE_LABEL)
         set_val("playtime", info.format_playtime())
         set_val("wanted", info.wanted_status or UNAVAILABLE_LABEL)

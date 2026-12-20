@@ -150,6 +150,36 @@ class TestTimedAutosave(unittest.TestCase):
         self.assertTrue(any(e.level == "success" for e in events))
         self.assertIsNotNone(eng.last_autosave_at)
 
+    def test_three_second_pre_autosave_warning_countdown(self) -> None:
+        warns: List[int] = []
+        safe_trig = MenuAutomationTrigger(
+            focus_check_fn=lambda: (False, "not focused"),
+            busy_input_fn=lambda: False,
+            send_key_fn=lambda _vk: None,
+            step_delay=0.0,
+            menu_open_delay=0.0,
+            save_settle_timeout=0.0,
+        )
+        eng = TimedAutosaveEngine(
+            manager=self.mgr,
+            safe_trigger=safe_trig,
+            on_warning_tick=warns.append,
+        )
+        eng.set_enabled(True)
+        eng.set_interval_minutes(1)  # 60s
+        eng.set_warning_options(True, 3)
+
+        # Advance to 3s, 2s, 1s remaining -> should fire 3, 2, 1 warnings & WARNING state
+        eng.tick(57.2)  # 2.8s remaining -> ceil = 3
+        self.assertEqual(eng.state, AutosaveState.WARNING)
+        eng.tick(1.0)   # 1.8s remaining -> ceil = 2
+        eng.tick(1.0)   # 0.8s remaining -> ceil = 1
+        self.assertEqual([w for w in warns if w > 0], [3, 2, 1])
+
+        # Disable warning option -> clears warning banner cleanly (emits 0)
+        eng.set_warning_options(False, 3)
+        self.assertEqual(warns[-1], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

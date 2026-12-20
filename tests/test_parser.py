@@ -136,13 +136,23 @@ class TestSaveParserAndDiff(unittest.TestCase):
         self.assertAlmostEqual(snap0.completion_pct, 13.86, places=2)
         self.assertFalse(snap0.is_autosave)
         self.assertEqual(snap0.asav_version, 2)
-        self.assertTrue(snap0.is_encrypted_payload)
+        self.assertFalse(snap0.is_encrypted_payload)
+        # V2 full read-only AES-256-CTR + LZ4 + JSAV v3 decode assertions!
+        self.assertEqual(snap0.money, 10020)
+        self.assertGreater(snap0.playtime_seconds, 20000)
+        self.assertIn("Leonida Keys", snap0.in_game_location)
+        self.assertIn("Airboat 09", snap0.garage_vehicles)
+        self.assertIn("Montagne", snap0.garage_vehicles)
+        self.assertIn("HP 240", snap0.wanted_status)
+        self.assertIn("Jason:", snap0.outfit_loadout)
 
         snap15 = self.parser.parse(sarc15, "vodka_container")
         self.assertEqual(snap15.mission_name, "(Autosave) Buck Me")
         self.assertEqual(snap15.chapter_or_mission, "Buck Me")
         self.assertTrue(snap15.is_autosave)
         self.assertEqual(snap15.slot_index, 15)
+        self.assertIsNotNone(snap15.money)
+        self.assertIsNotNone(snap15.playtime_seconds)
 
 
 if __name__ == "__main__":

@@ -134,7 +134,10 @@ class AppConfig:
     autosave_backend: str = "safe_mode"  # "safe_mode" | "silent_hook"
     autosave_notifications: bool = True
     autosave_sound: bool = True
+    autosave_warning_enabled: bool = True
+    autosave_warning_seconds: int = 3
     autosave_target_slot_index: int = 14  # Dedicated slot index in pause menu (0-based)
+    start_in_game_only: bool = True       # V2 default: in-game menu primary, companion app optional
     restore_bin_max_days: int = 30
     restore_bin_max_items: int = 20
     watcher_enabled: bool = True
