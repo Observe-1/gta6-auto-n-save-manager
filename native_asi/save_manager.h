@@ -802,25 +802,51 @@ private:
         if (!fs::is_regular_file(script_file, ec)) {
             std::ofstream f(script_file);
             if (f) {
-                f << "-- GTA 6 Enhanced Save Manager v3.1.0 — Silent Native Autosave (VISE Luau)\n"
-                  << "-- Calls binary-verified GTA VI MISC::_REQUEST_AUTO_SAVE (0x84760FFBBA83E5AF)\n"
-                  << "-- Zero pause-menu interruption; works while moving, driving, or in combat.\n"
-                  << "local last_nonce = 0\n"
-                  << "local last_save_ms = 0\n"
-                  << "while true do\n"
-                  << "    local ok, cfg = pcall(function() return require('lib/save_mgr_cfg') end)\n"
-                  << "    if ok and type(cfg) == 'table' then\n"
-                  << "        local now = os.clock() * 1000\n"
-                  << "        local due_nonce = (cfg.request_nonce or 0) > last_nonce\n"
-                  << "        local due_timer = cfg.enabled and ((now - last_save_ms) >= (cfg.interval_ms or 300000))\n"
-                  << "        if due_nonce or due_timer then\n"
-                  << "            last_nonce = cfg.request_nonce or last_nonce\n"
-                  << "            last_save_ms = now\n"
-                  << "            pcall(function() invoke(0x84760FFBBA83E5AF, '->b') end)\n"
+                f << "-- GTA 6 Enhanced Save Manager v3.1.0 - 100% Silent Native Autosave (VISE Luau)\n"
+                  << "-- Calls GTA VI native MISC::_REQUEST_AUTO_SAVE on the game script tick thread.\n"
+                  << "-- Zero pause menu, zero keyboard inputs, works while moving/driving/in combat.\n"
+                  << "local cfg_ok, cfg = pcall(require, \"save_mgr_cfg\")\n"
+                  << "if not cfg_ok or type(cfg) ~= \"table\" then\n"
+                  << "    cfg = { enabled = false, interval_ms = 300000, request_nonce = 0 }\n"
+                  << "end\n"
+                  << "local last_handled_nonce = tonumber(vise.storage.get(\"last_handled_nonce\")) or 0\n"
+                  << "local pending_request = (type(cfg.request_nonce) == \"number\" and cfg.request_nonce > last_handled_nonce)\n"
+                  << "local elapsed_sec = 0.0\n"
+                  << "local function try_silent_autosave(reason: string)\n"
+                  << "    if not vise.native.available() then return false end\n"
+                  << "    local ok_p, in_p = pcall(vise.native.call, \"MISC::_IS_SAVE_IN_PROGRESS\", \"->b\")\n"
+                  << "    if ok_p and in_p then return false end\n"
+                  << "    local ok_q, is_q = pcall(vise.native.call, \"MISC::_IS_AUTO_SAVE_PENDING\", \"->b\")\n"
+                  << "    if ok_q and is_q then return false end\n"
+                  << "    local ok_r, res = pcall(vise.native.call, \"MISC::_REQUEST_AUTO_SAVE\", \"->b\")\n"
+                  << "    if ok_r then\n"
+                  << "        vise.log(string.format(\"GTA6SaveManager: silent _REQUEST_AUTO_SAVE (%s) -> %s\", reason, tostring(res)))\n"
+                  << "        return true\n"
+                  << "    end\n"
+                  << "    return false\n"
+                  << "end\n"
+                  << "vise.on_tick(function(dt: number)\n"
+                  << "    if pending_request then\n"
+                  << "        if try_silent_autosave(\"manager_trigger\") then\n"
+                  << "            pending_request = false\n"
+                  << "            elapsed_sec = 0.0\n"
+                  << "            last_handled_nonce = tonumber(cfg.request_nonce) or last_handled_nonce\n"
+                  << "            vise.storage.set(\"last_handled_nonce\", last_handled_nonce)\n"
+                  << "        end\n"
+                  << "        return\n"
+                  << "    end\n"
+                  << "    if cfg.enabled then\n"
+                  << "        elapsed_sec = elapsed_sec + (dt or 0.016)\n"
+                  << "        local target_sec = (tonumber(cfg.interval_ms) or 300000) / 1000.0\n"
+                  << "        if elapsed_sec >= target_sec then\n"
+                  << "            if try_silent_autosave(\"timed_interval\") then\n"
+                  << "                elapsed_sec = 0.0\n"
+                  << "            end\n"
                   << "        end\n"
                   << "    end\n"
-                  << "    wait(2000)\n"
-                  << "end\n";
+                  << "end)\n"
+                  << "vise.log(string.format(\"GTA6SaveManager: VISE silent autosave ready (enabled=%s, interval_ms=%d, nonce=%d)\",\n"
+                  << "    tostring(cfg.enabled), tonumber(cfg.interval_ms) or 300000, tonumber(cfg.request_nonce) or 0))\n";
             }
         }
         WriteViseConfig();
@@ -829,17 +855,25 @@ private:
     void WriteViseConfig() {
         std::error_code ec;
         if (vodka_dir_.empty()) return;
-        fs::path lib = vodka_dir_ / "scripts" / "lib";
+        fs::path scripts = vodka_dir_ / "scripts";
+        fs::path lib = scripts / "lib";
         fs::create_directories(lib, ec);
         AppSettings s = GetSettings();
-        std::ofstream f(lib / "save_mgr_cfg.luau");
-        if (f) {
-            f << "-- Auto-updated by GTA 6 Enhanced Save Manager v" << kAppVersion << "\n"
-              << "return {\n"
-              << "    enabled = " << (s.autosave_enabled ? "true" : "false") << ",\n"
-              << "    interval_ms = " << (s.autosave_interval_min * 60 * 1000) << ",\n"
-              << "    request_nonce = " << s.vise_nonce << ",\n"
-              << "}\n";
+        {
+            std::ofstream f(lib / "save_mgr_cfg.luau");
+            if (f) {
+                f << "-- Auto-updated by GTA 6 Enhanced Save Manager v" << kAppVersion << "\n"
+                  << "return {\n"
+                  << "    enabled = " << (s.autosave_enabled ? "true" : "false") << ",\n"
+                  << "    interval_ms = " << (s.autosave_interval_min * 60 * 1000) << ",\n"
+                  << "    request_nonce = " << s.vise_nonce << ",\n"
+                  << "}\n";
+            }
+        }
+        // Touch main watched script so VISE's enable_luau_watch hot-reloads config immediately
+        fs::path script_file = scripts / "gta6_save_manager_autosave.luau";
+        if (fs::is_regular_file(script_file, ec)) {
+            fs::last_write_time(script_file, fs::file_time_type::clock::now(), ec);
         }
     }
 

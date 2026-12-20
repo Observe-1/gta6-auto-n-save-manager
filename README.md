@@ -25,34 +25,34 @@ Breaks GTA 6's default 15-slot save limit with unlimited SHA-256-verified save s
 5. Click **Play** to launch GTA 6!
 6. Once in-game, press **`F2`** (or Xbox controller **`LB + D-Pad Down`**) anytime to open the Save Manager overlay.
 
-> **Important (VODKA v0.8.1+):** Only place `GTA6SaveManager.asi` inside the **`mods\`** subfolder — **never** drop mod files into the VODKA root directory alongside `vodka-launcher.exe`.
+> **Important (VODKA v0.8.1+ & VISE):**
+> - **Without VISE:** Place `GTA6SaveManager.asi` inside `%LOCALAPPDATA%\VODKA\mods\`.
+> - **With VISE installed:** VISE loads `.asi` mods from `%LOCALAPPDATA%\VODKA\plugins\` instead of `mods\`.
+> - **Never** drop mod files into the VODKA root directory alongside `vodka-launcher.exe`.
 
 ---
 
 ### Option 2: Manual Installation (VODKA / LARP / Any ASI Loader)
 
 1. Download **`GTA6SaveManager.asi`** from the [**Latest Release**](https://github.com/Observe-1/gta6-auto-n-save-manager/releases/latest).
-2. Open your VODKA `mods` folder:
+2. Open your `.asi` folder:
    - Press **`Win + R`**, paste the path below, and press **Enter**:
-     ```text
-     %LOCALAPPDATA%\VODKA\mods
-     ```
-   - *(If you use a custom VODKA or LARP directory, open `<Your-VODKA-or-LARP-Folder>\mods\` instead. Create the `mods` folder if it does not exist yet.)*
-3. Copy **`GTA6SaveManager.asi`** into that `mods` folder so the final path is:
-   ```text
-   %LOCALAPPDATA%\VODKA\mods\GTA6SaveManager.asi
-   ```
-4. Launch GTA 6 through VODKA (make sure the mod is enabled in the **Mods** tab if using VODKA Launcher).
+     - Standard VODKA: `%LOCALAPPDATA%\VODKA\mods`
+     - VODKA with VISE installed: `%LOCALAPPDATA%\VODKA\plugins`
+   - *(If you use a custom VODKA or LARP directory, open `<Your-Folder>\mods\` or `<Your-Folder>\plugins\` instead.)*
+3. Copy **`GTA6SaveManager.asi`** into that folder.
+4. Launch GTA 6 through VODKA (if not using VISE, toggle the mod ON in the Launcher's **Mods** tab).
 5. Press **`F2`** (keyboard) or **`LB + D-Pad Down`** (Xbox controller) in-game to open the Save Manager.
 
 ---
 
-### Optional: True In-Engine Silent Autosaves with VISE
+### Optional: True In-Engine Silent Autosaves with VISE (No Mod Menu Needed)
 
 `GTA6SaveManager.asi` works **out-of-the-box** with zero extra mods in **Silent Background Archiver** mode.
 
 If you also want GTA 6's internal game engine to write fresh autosaves silently on a timer (even while driving, running, or in combat — with **zero pause-menu flicker**):
-1. Install [**VISE (`vise-luau.asi`)**](https://github.com/letilav0/VISE/releases/latest) in VODKA Launcher.
+1. Install [**VISE**](https://github.com/letilav0/VISE/releases/latest) into your VODKA folder.
+   - **Want zero trainer / mod menus?** In the VISE installer choose **`[4] None — Core + Luau/VFS/MnK/Console only`**, and press **`Y`** when asked to move `.asi` mods into `plugins\`.
 2. Launch GTA 6 once — **`GTA6SaveManager.asi` automatically deploys** its silent Luau script (`gta6_save_manager_autosave.luau`, calling GTA VI native `MISC::_REQUEST_AUTO_SAVE`) into `%LOCALAPPDATA%\VODKA\scripts\`.
 3. Enable **Autosave** inside the `F2` menu (or press **`F8`**) and choose your interval (`2`, `5`, `10`, `15`, or `30` min).
 

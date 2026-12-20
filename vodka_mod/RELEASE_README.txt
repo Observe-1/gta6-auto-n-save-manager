@@ -16,22 +16,24 @@ OPTION 1: INSTALL VIA VODKA LAUNCHER (RECOMMENDED)
 4. Launch GTA 6 and press `F2` (or Xbox: `LB + D-Pad Down`) anytime!
 
 --------------------------------------------------------------------
-OPTION 2: MANUAL INSTALL (VODKA / LARP / ANY ASI LOADER)
+OPTION 2: MANUAL INSTALL (VODKA / VISE / LARP)
 --------------------------------------------------------------------
 1. Press Win+R, paste the path below, and press Enter:
-      %LOCALAPPDATA%\VODKA\mods
-   (Or open `<Your-VODKA-or-LARP-Folder>\mods\` if installed elsewhere.)
-2. Copy `GTA6SaveManager.asi` into that `mods` folder:
-      %LOCALAPPDATA%\VODKA\mods\GTA6SaveManager.asi
-3. Launch GTA 6 (ensure the mod is toggled ON in VODKA Launcher).
+      Standard VODKA : %LOCALAPPDATA%\VODKA\mods
+      With VISE      : %LOCALAPPDATA%\VODKA\plugins
+   (VISE loads .asi mods from `plugins\`; never put files in VODKA root!)
+2. Copy `GTA6SaveManager.asi` into that folder.
+3. Launch GTA 6 (if not using VISE, toggle it ON in VODKA Launcher -> Mods).
 4. Press `F2` (or `LB + D-Pad Down`) in-game to open the Save Manager!
 
-OPTIONAL: TRUE IN-ENGINE SILENT AUTOSAVE WITH VISE
---------------------------------------------------
+OPTIONAL: TRUE IN-ENGINE SILENT AUTOSAVE WITH VISE (NO MOD MENU)
+----------------------------------------------------------------
 Works out-of-the-box in Silent Background Archiver mode (zero pause
-menu, works while driving/moving/in combat). If you also have VISE
-(`vise-luau.asi`) installed, `GTA6SaveManager.asi` automatically
-deploys its silent Luau `_REQUEST_AUTO_SAVE` script to VODKA\scripts\.
+menu, works while driving/moving/in combat). For true timed engine
+autosaves without any trainer menu, install VISE choosing option:
+  [4] None - Core + Luau/VFS/MnK/Console only
+`GTA6SaveManager.asi` automatically deploys its silent Luau
+`_REQUEST_AUTO_SAVE` script to VODKA\scripts\.
 
 CONTROLS
 --------
