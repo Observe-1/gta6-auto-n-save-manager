@@ -4,42 +4,56 @@
 
 ONE ~840 KB NATIVE C++ .ASI FILE. ZERO PYTHON. ZERO SETUP.
 
-WHAT IT DOES
-------------
-- Unlimited archived save slots (breaks the 15-slot cap) with Windows CNG
-  SHA-256 verification, Favorites/Lock protection, Restore Bin & Save Diff.
-- Full read-only ASAV v2 / JSAV v3 Save Info decoding (Mission, Completion %,
-  Money, Playtime, Leonida Region & Coords, Health/Armor/Clock, Garage
-  Vehicles & Outfits) — never modifies your raw binary save files.
-- 100% Silent Background Timed Autosave (never pauses the game, never
-  sends keyboard macros, works while driving/moving/in combat; auto-deploys
-  the VISE Luau `_REQUEST_AUTO_SAVE` script for true engine saves).
-- Native dark-mode In-Game Menu toggled with F2 (or Controller: LB + D-Pad Down),
-  plus F8 to toggle Silent Autosave, Story Timeline, One-Click Undo Last Load,
-  and Library Health tools (Verify All SHA-256 & Deduplicate Unlocked).
+--------------------------------------------------------------------
+OPTION 1: INSTALL VIA VODKA LAUNCHER (RECOMMENDED)
+--------------------------------------------------------------------
+1. Open VODKA Launcher and click the "Mods" tab.
+2. Click "Open Mods Folder" and drop `GTA6SaveManager.asi` into it.
+   (IMPORTANT: Only put it inside `mods\`, NEVER in VODKA's root
+   folder alongside `vodka-launcher.exe`!)
+3. Click "Refresh" in VODKA Launcher -> Mods and toggle
+   `GTA6SaveManager.asi` ON.
+4. Launch GTA 6 and press `F2` (or Xbox: `LB + D-Pad Down`) anytime!
 
-INSTALL (2 STEPS)
------------------
-1. Copy `GTA6SaveManager.asi` into your VODKA `mods` folder:
+--------------------------------------------------------------------
+OPTION 2: MANUAL INSTALL (VODKA / LARP / ANY ASI LOADER)
+--------------------------------------------------------------------
+1. Press Win+R, paste the path below, and press Enter:
+      %LOCALAPPDATA%\VODKA\mods
+   (Or open `<Your-VODKA-or-LARP-Folder>\mods\` if installed elsewhere.)
+2. Copy `GTA6SaveManager.asi` into that `mods` folder:
       %LOCALAPPDATA%\VODKA\mods\GTA6SaveManager.asi
-   (Tip: Press Win+R, paste `%LOCALAPPDATA%\VODKA\mods`, hit Enter.)
+3. Launch GTA 6 (ensure the mod is toggled ON in VODKA Launcher).
+4. Press `F2` (or `LB + D-Pad Down`) in-game to open the Save Manager!
 
-2. Open VODKA Launcher -> Mods -> Refresh -> Toggle `GTA6SaveManager.asi` ON.
+OPTIONAL: TRUE IN-ENGINE SILENT AUTOSAVE WITH VISE
+--------------------------------------------------
+Works out-of-the-box in Silent Background Archiver mode (zero pause
+menu, works while driving/moving/in combat). If you also have VISE
+(`vise-luau.asi`) installed, `GTA6SaveManager.asi` automatically
+deploys its silent Luau `_REQUEST_AUTO_SAVE` script to VODKA\scripts\.
 
-3. Launch GTA 6!
-   - Press `F2` (or `LB + D-Pad Down`) in-game to open the Save Manager menu.
-   - All your archived saves & metadata are stored cleanly outside VODKA's
-     root folder in `%LOCALAPPDATA%\GTA6SaveManager\` (VODKA v0.8.1 safe!).
+CONTROLS
+--------
+  F2  or  LB + D-Pad Down  ->  Open / Close In-Game Save Manager
+  F8                       ->  Quick-Toggle Silent Autosave ON / OFF
+  Esc (when menu open)     ->  Close Menu
+  Tip: Use Borderless Windowed display mode for best overlay visibility.
 
-UNINSTALL
----------
-Delete `%LOCALAPPDATA%\VODKA\mods\GTA6SaveManager.asi`.
-(Your archived saves stay safely preserved in `%LOCALAPPDATA%\GTA6SaveManager\archives\`.)
+DATA STORAGE & UNINSTALL
+------------------------
+- Archives, settings & logs live safely outside VODKA's root at:
+     %LOCALAPPDATA%\GTA6SaveManager\
+- Updating: Close GTA 6 and overwrite `GTA6SaveManager.asi`.
+  Your archived saves and settings are kept automatically.
+- Uninstalling: Delete `%LOCALAPPDATA%\VODKA\mods\GTA6SaveManager.asi`.
+  Your archived saves remain preserved in `%LOCALAPPDATA%\GTA6SaveManager\`.
 
 SAFETY & SOURCE CODE
 --------------------
-- Pure native C++20 Win32 DLL (zero bundled runtimes, zero child processes).
+- Pure native C++20 Win32 DLL (~840 KB, 0-byte overlay, zero child processes).
 - Single-player only. Contains ZERO Rockstar Games files or assets.
-- 100% open-source (MIT License):
+- Never modifies raw binary save files (100% read-only ASAV/JSAV decoding).
+- Open-Source MIT License & Releases:
   https://github.com/Observe-1/gta6-auto-n-save-manager
 ====================================================================

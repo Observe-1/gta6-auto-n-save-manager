@@ -2,13 +2,23 @@
 
 APP_NAME = "GTA 6 Enhanced Save Manager"
 APP_ID = "Observe1.GTA6EnhancedSaveManager.V3"
-__version__ = "3.0.0"
+__version__ = "3.1.0"
 BUILD_DATE = "2026-12-20"
 TARGET_RUNTIME = "VODKA v0.8.1 / LARP"
 REPO_URL = "https://github.com/Observe-1/gta6-auto-n-save-manager"
 VISE_RELEASES_URL = "https://github.com/letilav0/VISE/releases/latest"
 
 CHANGELOG = [
+    (
+        "v3.1.0",
+        "2026-12-20",
+        [
+            "Pure native C++20 single-file GTA6SaveManager.asi (~840 KB, zero Python install, 0-byte PE overlay, zero child processes)",
+            "Native Windows CNG (bcrypt.dll) SHA-256 & AES-256-CTR + pure C++ LZ4 ASAV v2 / JSAV v3 decoder + 334-vehicle catalog",
+            "Native dark-mode F2 / LB+Down In-Game Menu, Story Timeline, Save Diff, Undo Last Load, Library Health & VISE Silent Autosave",
+            "Minimal distribution release: just GTA6SaveManager.asi + 2-step README.txt (VODKA Launcher & Manual install)",
+        ],
+    ),
     (
         "v3.0.0",
         "2026-12-20",

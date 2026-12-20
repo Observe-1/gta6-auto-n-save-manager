@@ -2,6 +2,14 @@
 
 All notable changes to **GTA 6 Enhanced Save Manager (VODKA v0.8.1 / LARP)** are documented here.
 
+## [v3.1.0] - 2026-12-20
+### Pure Native C++20 Single-File `.ASI` Architecture
+- Rebuilt the entire mod as a **single `~840 KB` native C++20 x64 `.asi` DLL** (`GTA6SaveManager.asi`) compiled with LLVM-MinGW UCRT — zero Python installation, zero external folders, and zero setup scripts needed.
+- **VirusTotal ML Clean Architecture:** Eliminated the 13 MB PE+ZIP overlay, removed all `CreateProcessW` / `tar.exe` dropper behavior, added standard PE sections (`.pdata`, `.rsrc` with `VS_VERSION_INFO` + embedded custom icon, `.reloc`) and valid Windows `ImageHlp` PE CheckSum, importing only built-in Windows 11 DLLs (`KERNEL32`, `USER32`, `GDI32`, `SHELL32`, `bcrypt`, UCRT).
+- Native read-only **ASAV v2 / JSAV v3 decoder** using Windows CNG `bcrypt.dll` (`AES-256-CTR` + `SHA-256`) + pure C++ LZ4 + embedded 334-vehicle catalog.
+- Native dark-mode Fluent **`F2` / `LB + D-Pad Down` In-Game Menu** + `F8` silent autosave toggle, Story Timeline, Save Diff, Undo Last Load, Library Health (Verify All & Dedup), Restore Bin, and automatic VISE Luau `_REQUEST_AUTO_SAVE` deployment.
+- Minimal 2-file release package (`GTA6SaveManager.asi` + `README.txt`) with both VODKA Launcher and Manual install guides.
+
 ## [v3.0.0] - 2026-12-20
 ### UX Overhaul & Tooltips
 - Complete Fluent-style dark-mode UX redesign with a persistent left navigation sidebar (`Save Library`, `Story Timeline`, `Silent Autosave`, `Library Health`, `Restore Bin`, `Settings`, `About & Help`).
