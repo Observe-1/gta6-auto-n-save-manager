@@ -1,0 +1,22 @@
+# Runtime user data, archives, DB, logs (never commit personal saves!)
+data/
+archives/
+logs/
+*.db
+*.db-wal
+*.db-shm
+*.log
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Native C++ build artifacts
+overlay/native_hook/build/
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
