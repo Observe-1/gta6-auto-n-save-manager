@@ -2,19 +2,22 @@
 setlocal
 cd /d "%~dp0"
 
-set "PY_GUI=C:\Users\Louis\AppData\Local\Python\pythoncore-3.14-64\pythonw.exe"
-set "PY_CLI=C:\Users\Louis\AppData\Local\Python\pythoncore-3.14-64\python.exe"
-
-if exist "%PY_GUI%" (
-    start "" "%PY_GUI%" "%~dp0main.py" --companion %*
-    exit /b 0
-)
-
 where pythonw >nul 2>&1
 if not errorlevel 1 (
     start "" pythonw "%~dp0main.py" --companion %*
     exit /b 0
 )
-
-python "%~dp0main.py" --companion %*
+where pyw >nul 2>&1
+if not errorlevel 1 (
+    start "" pyw -3 "%~dp0main.py" --companion %*
+    exit /b 0
+)
+where python >nul 2>&1
+if not errorlevel 1 (
+    python "%~dp0main.py" --companion %*
+    exit /b %ERRORLEVEL%
+)
+echo [ERROR] Python 3.10+ was not found on PATH.
+pause
+exit /b 1
 endlocal

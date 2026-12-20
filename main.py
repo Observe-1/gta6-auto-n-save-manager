@@ -121,9 +121,13 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.self_test:
         def _finish_self_test() -> None:
+            for page_key in ("library", "timeline", "autosave", "health", "bin", "settings", "about"):
+                app._switch_page(page_key)
+                app.root.update()
+            app._switch_page("library")
             app.overlay.show()
             app.root.update()
-            assert app.overlay.is_visible, "V2 In-Game Menu failed to open"
+            assert app.overlay.is_visible, "V3 In-Game Menu failed to open"
             app.warning_banner.update_countdown(3)
             app.root.update()
             app.warning_banner.hide()
@@ -132,8 +136,8 @@ def main(argv: list[str] | None = None) -> int:
             diag = app.hook_trigger.diagnose()
             issues = app.manager.run_session_recovery_check()
             print(
-                f"SELF_TEST_V2_OK | version=v{__version__} | runtime={env.runtime_name} | "
-                f"backend={app.autosave.active_backend_id} | warn_3s={app.autosave.warning_enabled}({app.autosave.warning_seconds}s) | "
+                f"SELF_TEST_V3_OK | version=v{__version__} | runtime={env.runtime_name} | "
+                f"backend={app.autosave.active_backend_id} | pages=7 | "
                 f"hook={diag.mode_summary} | recovery_slots={len(issues)}"
             )
             app.shutdown()

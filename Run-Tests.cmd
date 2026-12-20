@@ -1,10 +1,10 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-set "PY_CLI=C:\Users\Louis\AppData\Local\Python\pythoncore-3.14-64\python.exe"
-if exist "%PY_CLI%" (
-    "%PY_CLI%" -m unittest discover -s tests -v
-) else (
+where python >nul 2>&1
+if not errorlevel 1 (
     python -m unittest discover -s tests -v
+) else (
+    py -3 -m unittest discover -s tests -v
 )
 endlocal

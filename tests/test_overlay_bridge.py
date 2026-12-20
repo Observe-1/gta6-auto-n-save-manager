@@ -1,6 +1,7 @@
 """Unit tests for Phase 4 Silent Hook Bridge verification & graceful Safe Mode fallback."""
 from __future__ import annotations
 
+import os
 import unittest
 from pathlib import Path
 
@@ -10,8 +11,10 @@ from overlay.hotkeys import VK_MAP
 
 class TestOverlayAndHookBridge(unittest.TestCase):
     def test_vodka_exe_verification_falls_back_safely(self) -> None:
-        vodka_exe = Path(r"C:\Users\Louis\AppData\Local\VODKA\vodka.exe")
-        dll_path = Path(r"D:\GTA6\GTA6_mods\GTA6SaveManager\overlay\native_hook\build\Release\vodka_autosave_hook.dll")
+        local_app = os.environ.get("LOCALAPPDATA", "")
+        vodka_exe = Path(local_app) / "VODKA" / "vodka.exe" if local_app else Path("vodka.exe")
+        repo_root = Path(__file__).resolve().parents[1]
+        dll_path = repo_root / "overlay" / "native_hook" / "build" / "Release" / "vodka_autosave_hook.dll"
         diag = verify_vodka_binary(vodka_exe, dll_path)
         if vodka_exe.is_file():
             self.assertTrue(diag.vodka_exe_found)

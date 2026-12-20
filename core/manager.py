@@ -239,6 +239,18 @@ class SaveManager:
                 extra_meta=parsed.get("extra_meta") or {},
             )
 
+            # V3 QoL: Automatically tag the first time a new mission appears as a Milestone
+            if self.config.auto_tag_milestones and mission_name:
+                clean_m = mission_name.replace("(Autosave)", "").strip().lower()
+                if clean_m:
+                    existing_all = self.db.list_saves(include_deleted=False)
+                    seen_before = any(
+                        (r.mission_name or "").replace("(Autosave)", "").strip().lower() == clean_m
+                        for r in existing_all
+                    )
+                    if not seen_before and "Milestone" not in rec.tags:
+                        rec.tags.append("Milestone")
+
             # Write sidecar manifest inside archive folder too for portability
             (final_dir / "_save_manager_sidecar.json").write_text(
                 json.dumps(rec.to_dict(), indent=2), encoding="utf-8"
@@ -446,6 +458,9 @@ class SaveManager:
                     rec.custom_name,
                     target_ver_dir,
                 )
+                if pre_swap_backup is not None:
+                    self.config.last_pre_swap_backup_id = pre_swap_backup.id
+                    self.save_config()
                 return target_ver_dir, pre_swap_backup
             except Exception:
                 if tmp_dir.exists():
@@ -490,6 +505,9 @@ class SaveManager:
                     raise ChecksumMismatchError(f"Staged file verification failed: {st_reason}")
                 os.replace(str(tmp_file), str(target_file))
                 logger.info("Atomically loaded flat save %s -> %s", rec.slot_label, target_file)
+                if pre_swap_backup is not None:
+                    self.config.last_pre_swap_backup_id = pre_swap_backup.id
+                    self.save_config()
                 return target_file, pre_swap_backup
             except Exception:
                 if tmp_file.exists():
@@ -923,3 +941,248 @@ class SaveManager:
                 )
 
         return issues
+
+    # ------------------------------------------------------------------
+    # V3.0 QoL Suite: Undo Last Swap, Health Audit, Dedup, Full Backup,
+    # Metadata Refresh, Batch Ops, Story Timeline & Live Slot Inspector
+    # ------------------------------------------------------------------
+
+    def get_last_undo_record(self) -> Optional[SaveRecord]:
+        """Return the Pre-Swap Backup record available for instant one-click Undo, if still active."""
+        uid = self.config.last_pre_swap_backup_id
+        if not uid:
+            return None
+        rec = self.db.get(uid)
+        if rec is None or rec.is_deleted:
+            return None
+        return rec
+
+    def undo_last_swap(self, save_root: Optional[Path] = None) -> Tuple[Path, SaveRecord]:
+        """One-click rollback: atomically restore the automatic Pre-Swap Backup from the last Load."""
+        rec = self.get_last_undo_record()
+        if rec is None:
+            raise SaveManagerError("No recent Pre-Swap Backup available to undo.")
+        restored_path, _ = self.load_save_atomic(rec.id, save_root=save_root, backup_live_first=True)
+        return restored_path, rec
+
+    def verify_all_archives(self) -> Tuple[int, List[Tuple[SaveRecord, str]]]:
+        """Audit SHA-256 checksums across every active archive slot."""
+        records = self.db.list_saves(include_deleted=False)
+        verified = 0
+        failures: List[Tuple[SaveRecord, str]] = []
+        for rec in records:
+            ok, reason = self.verify_record(rec.id)
+            if ok:
+                verified += 1
+            else:
+                failures.append((rec, reason))
+        return verified, failures
+
+    def deduplicate_unlocked_archives(self) -> Tuple[int, int]:
+        """
+        Safely remove duplicate archives sharing an identical (original_slot_id, bundle_sha256).
+        Always keeps the newest copy AND never touches any Favorite or Locked save.
+        Duplicates are moved safely to the Restore Bin (never hard-deleted immediately).
+        Returns (moved_count, reclaimed_bytes).
+        """
+        records = self.db.list_saves(include_deleted=False, sort_by="newest")
+        seen_keys: set[tuple[str, str]] = set()
+        moved = 0
+        reclaimed = 0
+        for rec in records:
+            key = (rec.original_slot_id, rec.bundle_sha256)
+            if key not in seen_keys:
+                seen_keys.add(key)
+                continue
+            if rec.is_protected:
+                continue
+            reclaimed += rec.size_bytes
+            self.soft_delete(rec.id)
+            moved += 1
+        return moved, reclaimed
+
+    def refresh_all_parsed_metadata(self) -> int:
+        """Re-parse all active archived saves through the latest read-only parser to populate V3 fields."""
+        if self.parser_fn is None:
+            return 0
+        records = self.db.list_saves(include_deleted=False)
+        updated_count = 0
+        for rec in records:
+            arch_dir = self.get_archive_path(rec)
+            if not arch_dir.exists():
+                continue
+            try:
+                parsed = self.parser_fn(arch_dir, rec.source_type) or {}
+                changed = False
+                for attr, key in (
+                    ("mission_name", "mission_name"),
+                    ("completion_pct", "completion_pct"),
+                    ("playtime_seconds", "playtime_seconds"),
+                    ("money", "money"),
+                    ("in_game_location", "in_game_location"),
+                ):
+                    val = parsed.get(key)
+                    if val is not None and val != "" and getattr(rec, attr) != val:
+                        setattr(rec, attr, val)
+                        changed = True
+                if parsed.get("extra_meta"):
+                    rec.extra_meta = parsed["extra_meta"]
+                    changed = True
+                if changed:
+                    self.db.update(rec)
+                    self._sync_sidecar_file(rec)
+                    updated_count += 1
+            except Exception:
+                logger.exception("Failed refreshing metadata for %s", rec.slot_label)
+        return updated_count
+
+    def export_full_library_zip(self, destination_zip: Path) -> Tuple[Path, int]:
+        """Package ALL active archived saves + sidecar metadata JSON into one disaster-recovery .zip."""
+        records = self.db.list_saves(include_deleted=False)
+        destination_zip.parent.mkdir(parents=True, exist_ok=True)
+        tmp_zip = destination_zip.with_suffix(".zip.tmp")
+        exported_slots = 0
+        try:
+            with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr(
+                    "library_manifest.json",
+                    json.dumps(
+                        {
+                            "schema_version": 3,
+                            "exported_at": _utc_now_iso(),
+                            "slot_count": len(records),
+                            "records": [r.to_dict() for r in records],
+                        },
+                        indent=2,
+                    ),
+                )
+                for rec in records:
+                    arch_dir = self.get_archive_path(rec)
+                    if not arch_dir.is_dir():
+                        continue
+                    for entry in rec.files:
+                        src = arch_dir / Path(entry.relative_path)
+                        if src.is_file():
+                            zf.write(src, arcname=f"archives/{rec.archive_rel_path}/{entry.relative_path}")
+                    exported_slots += 1
+            os.replace(str(tmp_zip), str(destination_zip))
+            return destination_zip, exported_slots
+        except Exception:
+            if tmp_zip.exists():
+                tmp_zip.unlink(missing_ok=True)
+            raise
+
+    def batch_add_tag(self, save_ids: List[str], tag: str) -> int:
+        tag_clean = tag.strip()
+        if not tag_clean:
+            return 0
+        count = 0
+        for sid in save_ids:
+            rec = self.db.get(sid)
+            if rec and not rec.is_deleted and tag_clean not in rec.tags:
+                rec.tags = sorted(set(rec.tags + [tag_clean]))
+                self.db.update(rec)
+                self._sync_sidecar_file(rec)
+                count += 1
+        return count
+
+    def batch_set_favorite(self, save_ids: List[str], is_favorite: bool) -> int:
+        count = 0
+        for sid in save_ids:
+            rec = self.db.get(sid)
+            if rec and not rec.is_deleted:
+                self.set_favorite(sid, is_favorite)
+                count += 1
+        return count
+
+    def batch_soft_delete(self, save_ids: List[str]) -> Tuple[int, int]:
+        """Move unlocked saves to Restore Bin; skip protected Favorites/Locked safely. Returns (deleted, skipped)."""
+        deleted = 0
+        skipped = 0
+        for sid in save_ids:
+            try:
+                self.soft_delete(sid)
+                deleted += 1
+            except ProtectedSaveError:
+                skipped += 1
+        return deleted, skipped
+
+    def get_story_timeline(self) -> List[Dict]:
+        """
+        Build a chronological Story Progression Timeline from archived saves, highlighting
+        each unique mission/completion milestone along with deltas from the previous milestone.
+        """
+        records = self.db.list_saves(include_deleted=False, sort_by="oldest")
+        timeline: List[Dict] = []
+        seen_sig: set[tuple[str, Optional[float]]] = set()
+        prev_rec: Optional[SaveRecord] = None
+
+        for rec in records:
+            clean_mission = (rec.mission_name or rec.custom_name).replace("(Autosave)", "").strip()
+            pct_round = round(rec.completion_pct, 2) if rec.completion_pct is not None else None
+            sig = (clean_mission.lower(), pct_round)
+            if sig in seen_sig and not rec.is_favorite and "Milestone" not in rec.tags:
+                continue
+            seen_sig.add(sig)
+
+            pct_delta = (
+                round(rec.completion_pct - prev_rec.completion_pct, 2)
+                if (prev_rec and rec.completion_pct is not None and prev_rec.completion_pct is not None)
+                else None
+            )
+            money_delta = (
+                rec.money - prev_rec.money
+                if (prev_rec and rec.money is not None and prev_rec.money is not None)
+                else None
+            )
+            play_delta = (
+                rec.playtime_seconds - prev_rec.playtime_seconds
+                if (prev_rec and rec.playtime_seconds is not None and prev_rec.playtime_seconds is not None)
+                else None
+            )
+            timeline.append(
+                {
+                    "record": rec,
+                    "mission": clean_mission or "Unknown Mission",
+                    "completion_delta": pct_delta,
+                    "money_delta": money_delta,
+                    "playtime_delta": play_delta,
+                }
+            )
+            prev_rec = rec
+
+        timeline.reverse()  # Most recent milestone at top
+        return timeline
+
+    def inspect_live_slots(self, save_root: Optional[Path] = None) -> List[Dict]:
+        """Read-only summary of what is currently live in GTA 6's active save directory."""
+        root = save_root or self.active_save_root
+        if not root or not root.exists():
+            return []
+        live_items = scan_live_saves(root, self.config.auto_archive_profile_containers)
+        out: List[Dict] = []
+        for item in live_items:
+            parsed = {}
+            if self.parser_fn is not None:
+                try:
+                    parsed = self.parser_fn(item.source_path, item.source_type) or {}
+                except Exception:
+                    parsed = {}
+            try:
+                _, live_hash, total_sz = hash_directory_bundle(item.source_path) if item.source_type == "vodka_container" else ([], "", item.source_path.stat().st_size)
+            except Exception:
+                live_hash, total_sz = "", 0
+            archived = bool(live_hash and self.db.find_by_hash_and_slot(live_hash, item.slot_id))
+            out.append(
+                {
+                    "slot_id": item.slot_id,
+                    "version": item.container_version,
+                    "mission": parsed.get("mission_name") or item.slot_id,
+                    "completion_pct": parsed.get("completion_pct"),
+                    "money": parsed.get("money"),
+                    "location": parsed.get("in_game_location") or "",
+                    "size_bytes": total_sz,
+                    "is_archived": archived,
+                }
+            )
+        return out

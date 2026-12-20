@@ -1,40 +1,49 @@
-"""Application version, release history, and metadata."""
+"""Application version, release history, and distribution metadata."""
 
 APP_NAME = "GTA 6 Enhanced Save Manager"
-APP_ID = "Observe1.GTA6EnhancedSaveManager.V2"
-__version__ = "2.1.0"
+APP_ID = "Observe1.GTA6EnhancedSaveManager.V3"
+__version__ = "3.0.0"
 BUILD_DATE = "2026-12-20"
 TARGET_RUNTIME = "VODKA v0.8.1 / LARP"
 REPO_URL = "https://github.com/Observe-1/gta6-auto-n-save-manager"
+VISE_RELEASES_URL = "https://github.com/letilav0/VISE/releases/latest"
 
 CHANGELOG = [
+    (
+        "v3.0.0",
+        "2026-12-20",
+        [
+            "Complete UX redesign: modern Fluent dark sidebar layout, focused workspace width, KPI stat tiles, visual completion bar, and right-click context menus",
+            "Comprehensive hover tooltips and plain-language supporting text across every screen, button, and setting",
+            "Quick Undo Last Swap: one-click instant rollback to your automatic Pre-Swap backup",
+            "Story Timeline view: automatic mission progression milestones with money, playtime, and completion deltas",
+            "Library Health Suite: Verify All SHA-256 audit, Safe Duplicate Cleanup, Re-Parse Metadata refresh, and Full Library Disaster-Recovery .zip Export",
+            "Batch multi-select operations (Batch Tag, Batch Lock/Favorite, Batch Delete) + Quick-Note Snapshot Templates + Keyboard Shortcuts (Ctrl+S, Ctrl+F, Ctrl+R)",
+            "Production-ready distribution: 100% portable path-independent launchers, MIT License, CHANGELOG.md, requirements.txt, and verified release ZIP packager with SHA256SUMS.txt",
+        ],
+    ),
     (
         "v2.1.0",
         "2026-12-20",
         [
-            "Completely removed pause-menu keyboard macros (zero Esc/Up/Down/Enter keystrokes, never pauses/unpauses GTA 6)",
-            "100% silent background autosaving that works seamlessly while moving, driving, or in combat",
-            "Added VISE Silent Native Engine trigger (gta6_save_manager_autosave.luau) calling binary-verified MISC::_REQUEST_AUTO_SAVE (0x84760FFBBA83E5AF) directly inside GTA 6 when VISE is installed",
-            "Added zero-dependency Silent Background Archiver fallback for out-of-the-box background rolling snapshots",
+            "Removed pause-menu keyboard macros completely (zero Esc/Up/Down/Enter keystrokes; works while moving or in combat)",
+            "Added VISE Silent Native Engine trigger calling binary-verified MISC::_REQUEST_AUTO_SAVE (0x84760FFBBA83E5AF) + zero-dependency Silent Background Archiver",
         ],
     ),
     (
         "v2.0.0",
         "2026-12-20",
         [
-            "In-Game-First Menu (F2 / LB + D-Pad Down) with full tabs, optional Desktop Companion app",
-            "Native VODKA Mods section plugin (GTA6SaveManager.asi) that auto-starts with vodka.exe",
-            "Full read-only AES-256-CTR + LZ4 + JSAV v3 decoding: real Money, Playtime, Location, Vehicles, Outfits & Status",
-            "Configurable pre-autosave HUD countdown, File Explorer buttons, custom app icon, and About page",
+            "In-Game-First Menu (F2 / LB + D-Pad Down) + native VODKA Mods section plugin (GTA6SaveManager.asi)",
+            "Full read-only AES-256-CTR + LZ4 + JSAV v3 save decoding (Money, Playtime, Location, Vehicles, Outfits, Status)",
+            "Custom Vice/Leonida app icon, File Explorer shortcuts, and versioned About page",
         ],
     ),
     (
         "v1.0.0",
         "2026-12-20",
         [
-            "Core unlimited save archiving with SHA-256 verification, atomic swaps, Favorites/Lock & Restore Bin",
-            "ASAV v2 header parser + Side-by-Side Save Compare / Diff viewer",
-            "Configurable Timed Autosave Engine + rotating pool + toast/sound notifications",
+            "Core unlimited save archiving with SHA-256 verification, atomic swaps, Favorites/Lock protection, Restore Bin, and Save Compare / Diff",
         ],
     ),
 ]

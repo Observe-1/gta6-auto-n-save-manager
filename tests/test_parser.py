@@ -120,9 +120,15 @@ class TestSaveParserAndDiff(unittest.TestCase):
         self.assertTrue(len(snap.parse_warnings) > 0)
 
     def test_real_vodka_readonly_safety_backup_parses_cleanly(self) -> None:
-        """Read-only verification against the user's untouched VODKA v0.8.1 safety backup."""
-        backup_parent = Path(r"D:\GTA6\GTA6_Backup")
-        backups = sorted(backup_parent.glob("GTA6_LiveSaves_ReadOnlyBackup_*"))
+        """Read-only verification against a local VODKA v0.8.1 safety backup (if present)."""
+        import os
+        env_dir = os.environ.get("GTA6_SAFETY_BACKUP_DIR", "").strip()
+        if env_dir:
+            backup_parent = Path(env_dir)
+        else:
+            parents = Path(__file__).resolve().parents
+            backup_parent = (parents[3] / "GTA6_Backup") if len(parents) > 3 else Path("__none__")
+        backups = sorted(backup_parent.glob("GTA6_LiveSaves_ReadOnlyBackup_*")) if backup_parent.is_dir() else []
         if not backups:
             self.skipTest("No safety backup directory found")
         prof = backups[-1] / "saves" / "0009000000000001" / "00000000-0000-0000-0000-00007952987a"

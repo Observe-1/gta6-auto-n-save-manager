@@ -137,7 +137,9 @@ class AppConfig:
     autosave_warning_enabled: bool = False
     autosave_warning_seconds: int = 3
     autosave_target_slot_index: int = 14  # Dedicated slot index in pause menu (0-based)
-    start_in_game_only: bool = True       # V2 default: in-game menu primary, companion app optional
+    start_in_game_only: bool = True       # V3 default: in-game menu primary, companion app optional
+    last_pre_swap_backup_id: str = ""     # Enables one-click Undo Last Load / Swap
+    auto_tag_milestones: bool = True      # Automatically tag first archive of a new mission as Milestone
     restore_bin_max_days: int = 30
     restore_bin_max_items: int = 20
     watcher_enabled: bool = True

@@ -264,7 +264,23 @@ class SnapshotDialog(tk.Toplevel):
 
         tk.Label(body, text="Quick Note (optional)", bg=COLORS["bg"], fg=COLORS["text_muted"], font=FONTS["body_bold"]).pack(anchor="w")
         self._note_var = tk.StringVar(value="")
-        ttk.Entry(body, textvariable=self._note_var).pack(fill="x", pady=(3, 8))
+        ttk.Entry(body, textvariable=self._note_var).pack(fill="x", pady=(3, 6))
+
+        # V3 QoL: One-click Quick-Note Templates
+        tpl_row = tk.Frame(body, bg=COLORS["bg"])
+        tpl_row.pack(fill="x", pady=(0, 8))
+        tk.Label(tpl_row, text="Templates:", bg=COLORS["bg"], fg=COLORS["text_dim"], font=FONTS["small"]).pack(side="left", padx=(0, 4))
+        for tpl_lbl, tpl_txt in (
+            ("Pre-Mission", "Before mission choice"),
+            ("Heist Prep", "Pre-heist safety checkpoint"),
+            ("Free Roam", "Free roam cash & garage snapshot"),
+            ("Mod Test", "Before testing mods"),
+        ):
+            ttk.Button(
+                tpl_row,
+                text=tpl_lbl,
+                command=lambda t=tpl_txt, n=tpl_lbl: (self._note_var.set(t), self._name_var.set(self._name_var.get() or n)),
+            ).pack(side="left", padx=(0, 4))
 
         tag_row = tk.Frame(body, bg=COLORS["bg"])
         tag_row.pack(fill="x", pady=(0, 12))
@@ -289,7 +305,7 @@ class SnapshotDialog(tk.Toplevel):
         ttk.Button(btns, text="Cancel", command=self.destroy).pack(side="right", padx=(8, 0))
         ttk.Button(btns, text="Snapshot Now", style="Accent.TButton", command=self._ok).pack(side="right")
 
-        _center_dialog(self, parent, 440, 340)
+        _center_dialog(self, parent, 480, 385)
 
     def _ok(self) -> None:
         slot = self._slot_var.get()
