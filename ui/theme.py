@@ -414,7 +414,7 @@ class PreAutosaveWarningBanner:
             self._lbl_main.pack()
             self._lbl_sub = tk.Label(
                 box,
-                text="Release movement & combat keys now so autosave isn't skipped",
+                text="100% silent background save — keep moving & playing (zero pause menu)",
                 bg="#1C150C",
                 fg=COLORS["text"],
                 font=FONTS["small"],
@@ -430,7 +430,7 @@ class PreAutosaveWarningBanner:
             self._win = win
 
         if self._lbl_main is not None:
-            self._lbl_main.configure(text=f"⏱  AUTOSAVING IN {seconds_left}s  —  RELEASE KEYS")
+            self._lbl_main.configure(text=f"⏱  SILENT AUTOSAVE IN {seconds_left}s")
         self._win.deiconify()
 
     def hide(self) -> None:

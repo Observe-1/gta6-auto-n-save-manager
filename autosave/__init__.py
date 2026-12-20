@@ -1,6 +1,6 @@
-"""Configurable Timed Autosave Engine package."""
+"""Configurable 100% Silent Background Timed Autosave Engine package."""
 from autosave.engine import AUTOSAVE_PRESET_MINUTES, AutosaveEvent, TimedAutosaveEngine
-from autosave.safe_mode_trigger import MenuAutomationTrigger
+from autosave.silent_triggers import SilentBackgroundArchiverTrigger, ViseSilentNativeTrigger
 from autosave.trigger import AutosaveState, IAutosaveTrigger, TriggerResult
 
 __all__ = [
@@ -9,6 +9,7 @@ __all__ = [
     "AutosaveState",
     "IAutosaveTrigger",
     "TriggerResult",
-    "MenuAutomationTrigger",
+    "SilentBackgroundArchiverTrigger",
+    "ViseSilentNativeTrigger",
     "TimedAutosaveEngine",
 ]

@@ -47,6 +47,7 @@ class TimedAutosaveEngine:
         manager: SaveManager,
         safe_trigger: IAutosaveTrigger,
         hook_trigger: Optional[IAutosaveTrigger] = None,
+        vise_trigger: Optional[IAutosaveTrigger] = None,
         on_notify: Optional[Callable[[AutosaveEvent], None]] = None,
         on_state_change: Optional[Callable[[], None]] = None,
         on_archived: Optional[Callable[[SaveRecord], None]] = None,
@@ -56,6 +57,7 @@ class TimedAutosaveEngine:
         self.manager = manager
         self.safe_trigger = safe_trigger
         self.hook_trigger = hook_trigger
+        self.vise_trigger = vise_trigger
         self._on_notify = on_notify
         self._on_state_change = on_state_change
         self._on_archived = on_archived
@@ -80,22 +82,27 @@ class TimedAutosaveEngine:
         self._active_trigger: IAutosaveTrigger = self._resolve_trigger()
 
     def _resolve_trigger(self) -> IAutosaveTrigger:
-        preferred = (self.manager.config.autosave_backend or "safe_mode").lower()
-        if preferred == "silent_hook" and self.hook_trigger is not None:
+        """
+        Select the highest-capability 100% silent background backend (NEVER pauses or sends keys):
+          1. VISE Silent Native Engine (`MISC::_REQUEST_AUTO_SAVE`) if VISE Luau is installed
+          2. Verified C++ DLL Silent Hook if explicitly verified & connected
+          3. Silent Background Archiver (zero input, zero pause, works during movement & combat)
+        """
+        if self.vise_trigger is not None:
+            avail, reason = self.vise_trigger.is_available()
+            if avail:
+                self._fallback_reason = ""
+                return self.vise_trigger
+            self._fallback_reason = reason
+
+        if self.hook_trigger is not None:
             avail, reason = self.hook_trigger.is_available()
             if avail:
                 self._fallback_reason = ""
                 return self.hook_trigger
-            self._fallback_reason = f"Silent DLL Hook unavailable ({reason}); running in Safe Mode."
-            logger.info(self._fallback_reason)
-            return self.safe_trigger
+            if not self._fallback_reason:
+                self._fallback_reason = reason
 
-        if self.hook_trigger is not None:
-            avail, reason = self.hook_trigger.is_available()
-            if not avail:
-                self._fallback_reason = f"Safe Mode active (Silent Hook: {reason})"
-            else:
-                self._fallback_reason = ""
         return self.safe_trigger
 
     def refresh_backend(self) -> IAutosaveTrigger:
@@ -403,7 +410,7 @@ class TimedAutosaveEngine:
                 if self._warning_enabled and self._seconds_remaining <= float(self._warning_seconds):
                     sec_left = max(1, int(math.ceil(self._seconds_remaining)))
                     self._state = AutosaveState.WARNING
-                    self._last_message = f"Autosaving in {sec_left}s — release movement/combat keys!"
+                    self._last_message = f"Silent background autosave in {sec_left}s (keep playing)"
                     if sec_left != self._last_warn_displayed:
                         self._last_warn_displayed = sec_left
                         warn_to_emit = sec_left

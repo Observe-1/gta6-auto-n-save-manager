@@ -420,30 +420,38 @@ class InGameOverlay:
         ttk.Entry(prow, textvariable=self._ov_custom_min, width=6).pack(side="left", padx=(0, 4))
         ttk.Button(prow, text="Apply", command=self._apply_custom_min).pack(side="left")
 
-        # 3-Second Pre-Autosave Warning Option
+        # Optional Pre-Autosave Countdown Notice
         warn_card = tk.Frame(parent, bg=COLORS["surface"], padx=16, pady=12)
         warn_card.pack(fill="x", pady=(0, 8))
         tk.Label(
-            warn_card, text="PRE-AUTOSAVE KEY-RELEASE WARNING", bg=COLORS["surface"], fg=COLORS["gold"], font=FONTS["small"]
-        ).pack(anchor="w", pady=(0, 6))
+            warn_card, text="100% SILENT BACKGROUND AUTOSAVE (NO PAUSE / NO KEYSTROKES)", bg=COLORS["surface"], fg=COLORS["green"], font=FONTS["small"]
+        ).pack(anchor="w", pady=(0, 4))
+        tk.Label(
+            warn_card,
+            text="Never pauses the game, never presses keyboard keys, and works seamlessly while moving, driving, or in combat.",
+            bg=COLORS["surface"],
+            fg=COLORS["text_muted"],
+            font=FONTS["small"],
+            anchor="w",
+        ).pack(fill="x", pady=(0, 8))
 
         wrow = tk.Frame(warn_card, bg=COLORS["surface"])
         wrow.pack(fill="x")
         self._ov_warn_var = tk.BooleanVar(value=self._autosave.warning_enabled)
         ttk.Checkbutton(
             wrow,
-            text="Show countdown HUD warning before autosave (lets you release movement/combat keys)",
+            text="Optional pre-autosave countdown HUD notice (informational only — keep playing)",
             variable=self._ov_warn_var,
             command=self._apply_warning_opts,
         ).pack(side="left")
 
         wrow2 = tk.Frame(warn_card, bg=COLORS["surface"])
         wrow2.pack(fill="x", pady=(6, 0))
-        tk.Label(wrow2, text="Warning Lead Time (seconds):", bg=COLORS["surface"], fg=COLORS["text_muted"], font=FONTS["small"]).pack(side="left")
+        tk.Label(wrow2, text="Notice Lead Time (seconds):", bg=COLORS["surface"], fg=COLORS["text_muted"], font=FONTS["small"]).pack(side="left")
         self._ov_warn_sec = tk.IntVar(value=self._autosave.warning_seconds)
         ttk.Spinbox(wrow2, from_=1, to=10, textvariable=self._ov_warn_sec, width=5, command=self._apply_warning_opts).pack(side="left", padx=8)
         ttk.Button(wrow2, text="Apply", command=self._apply_warning_opts).pack(side="left", padx=(0, 10))
-        ttk.Button(wrow2, text="Preview 3s Warning HUD", command=self._on_preview_warning).pack(side="left")
+        ttk.Button(wrow2, text="Preview HUD Notice", command=self._on_preview_warning).pack(side="left")
 
     def _build_bin_tab(self, parent: tk.Frame) -> None:
         tk.Label(

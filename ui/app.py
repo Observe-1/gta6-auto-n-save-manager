@@ -9,7 +9,7 @@ from tkinter import filedialog, messagebox, ttk
 from typing import Dict, List, Optional
 
 from autosave.engine import AUTOSAVE_PRESET_MINUTES, AutosaveEvent, TimedAutosaveEngine
-from autosave.safe_mode_trigger import MenuAutomationTrigger
+from autosave.silent_triggers import SilentBackgroundArchiverTrigger, ViseSilentNativeTrigger
 from autosave.trigger import AutosaveState
 from autosave.win32_input import find_game_process
 from core.manager import (
@@ -96,7 +96,9 @@ class SaveManagerApp:
 
         self.manager = SaveManager(base_dir=base_dir, config=config, parser_fn=parser_adapter)
 
-        self.safe_trigger = MenuAutomationTrigger()
+        self.safe_trigger = SilentBackgroundArchiverTrigger(require_game_running=False)
+        vodka_dir = Path(env.vodka_dir) if env.vodka_dir else None
+        self.vise_trigger = ViseSilentNativeTrigger(vodka_dir)
         vodka_exe = Path(config.vodka_exe_path or env.vodka_exe or "")
         dll_path = base_dir / "overlay" / "native_hook" / "build" / "Release" / "vodka_autosave_hook.dll"
         self.hook_trigger = VodkaHookTrigger(vodka_exe, dll_path)
@@ -116,6 +118,7 @@ class SaveManagerApp:
             manager=self.manager,
             safe_trigger=self.safe_trigger,
             hook_trigger=self.hook_trigger,
+            vise_trigger=self.vise_trigger,
             on_notify=self._on_autosave_event,
             on_state_change=self._schedule_autosave_ui_refresh,
             on_archived=lambda _rec: self.root.after(0, self.refresh_all_views),
@@ -536,20 +539,20 @@ class SaveManagerApp:
         ttk.Entry(preset_row, textvariable=self._custom_min_var, width=6).pack(side="left", padx=(0, 4))
         ttk.Button(preset_row, text="Apply", command=self._apply_custom_interval).pack(side="left")
 
-        # 3-Second Pre-Autosave Warning Controls
+        # Optional Pre-Autosave Countdown HUD
         warn_row = tk.Frame(cfg_card, bg=COLORS["surface"])
         warn_row.pack(fill="x", pady=(2, 8))
         self._warn_enabled_var = tk.BooleanVar(value=self.autosave.warning_enabled)
         ttk.Checkbutton(
             warn_row,
-            text="Pre-Autosave Countdown HUD Warning (release keys before saving)",
+            text="Optional Pre-Autosave Countdown HUD (100% silent — no need to stop moving or fighting)",
             variable=self._warn_enabled_var,
             command=self._apply_warning_options,
         ).pack(side="left")
         tk.Label(warn_row, text="Lead (s):", bg=COLORS["surface"], fg=COLORS["text_muted"], font=FONTS["small"]).pack(side="left", padx=(10, 4))
         self._warn_sec_var = tk.IntVar(value=self.autosave.warning_seconds)
         ttk.Spinbox(warn_row, from_=1, to=10, textvariable=self._warn_sec_var, width=4, command=self._apply_warning_options).pack(side="left", padx=(0, 6))
-        ttk.Button(warn_row, text="Preview Warning", command=self._preview_warning_banner).pack(side="right")
+        ttk.Button(warn_row, text="Preview HUD", command=self._preview_warning_banner).pack(side="right")
 
         pool_row = tk.Frame(cfg_card, bg=COLORS["surface"])
         pool_row.pack(fill="x", pady=(2, 6))
@@ -566,12 +569,15 @@ class SaveManagerApp:
         self._sound_var = tk.BooleanVar(value=self.manager.config.autosave_sound)
         ttk.Checkbutton(notif_row, text="Toast Notifications", variable=self._notif_var, command=self._save_notif_prefs).pack(side="left", padx=(0, 14))
         ttk.Checkbutton(notif_row, text="Sound Cue", variable=self._sound_var, command=self._save_notif_prefs).pack(side="left", padx=(0, 14))
-        ttk.Button(notif_row, text="Trigger Safe Check Now", command=self._manual_trigger_autosave).pack(side="right")
+        ttk.Button(notif_row, text="Silent Save Now", style="Success.TButton", command=self._manual_trigger_autosave).pack(side="right")
 
-        # Backend Diagnostics Card
+        # Backend Diagnostics Card (100% Silent — Zero Pause Menu / Zero Keystrokes)
         diag_card = tk.Frame(tab, bg=COLORS["surface"], padx=16, pady=10)
         diag_card.pack(fill="x", pady=(0, 8))
-        tk.Label(diag_card, text="EXECUTION BACKEND & PHASE 4 HOOK VERIFICATION", bg=COLORS["surface"], fg=COLORS["cyan"], font=FONTS["small"]).pack(anchor="w")
+        diag_hdr = tk.Frame(diag_card, bg=COLORS["surface"])
+        diag_hdr.pack(fill="x")
+        tk.Label(diag_hdr, text="100% SILENT BACKGROUND ENGINE (ZERO PAUSE / ZERO KEYSTROKES)", bg=COLORS["surface"], fg=COLORS["green"], font=FONTS["small"]).pack(side="left")
+        ttk.Button(diag_hdr, text="Get VISE (Native Engine Save)", command=lambda: webbrowser.open("https://github.com/letilav0/VISE/releases/latest")).pack(side="right")
         self._backend_lbl = tk.Label(diag_card, text="", bg=COLORS["surface"], fg=COLORS["green"], font=FONTS["body_bold"], anchor="w")
         self._backend_lbl.pack(fill="x", pady=(4, 2))
         self._hook_diag_lbl = tk.Label(
@@ -812,12 +818,15 @@ class SaveManagerApp:
             text=f"{evictable_count} / {self.manager.config.autosave_pool_limit} unlocked rotating slots"
         )
 
-        diag = self.hook_trigger.diagnose()
+        vise_avail, vise_reason = self.vise_trigger.is_available()
         self._backend_lbl.configure(
-            text=f"Active Backend: {self.autosave.active_backend_name}  |  Hook Status: {diag.mode_summary}",
-            fg=COLORS["green"] if self.autosave.active_backend_id == "safe_mode" else COLORS["cyan"],
+            text=f"Active Backend: {self.autosave.active_backend_name}",
+            fg=COLORS["cyan"] if vise_avail else COLORS["green"],
         )
-        self._hook_diag_lbl.configure(text=diag.reason)
+        self._hook_diag_lbl.configure(
+            text=vise_reason
+            + "  •  Never pauses the game, never sends keyboard inputs, and works while moving or in combat."
+        )
 
     def refresh_all_views(self) -> None:
         if self._closed:

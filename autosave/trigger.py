@@ -9,11 +9,11 @@ from typing import Optional
 
 class AutosaveState(str, Enum):
     DISABLED = "Disabled"
-    IDLE = "Idle"
-    WARNING = "Warning (Release Keys)"
-    WAITING_SAFE = "Waiting for Safe State"
-    SAVING = "Saving"
-    SKIPPED_BUSY = "Skipped - Busy"
+    IDLE = "Idle (Silent Background)"
+    WARNING = "Countdown Notice"
+    WAITING_SAFE = "Preparing Silent Save"
+    SAVING = "Saving Silently"
+    SKIPPED_BUSY = "Paused (Game Offline)"
 
 
 @dataclass
