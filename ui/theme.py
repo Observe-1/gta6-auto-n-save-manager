@@ -69,7 +69,12 @@ def apply_app_icon(window: tk.Misc, assets_dir: Path) -> Optional[tk.PhotoImage]
     except Exception:
         pass
     try:
-        if png_path.is_file():
+        png_64 = assets_dir / "app_icon_64.png"
+        if png_64.is_file():
+            photo = tk.PhotoImage(file=str(png_64))
+            window.iconphoto(True, photo)
+            window._app_icon_ref = photo  # prevent GC
+        elif png_path.is_file():
             from PIL import Image, ImageTk
 
             img = Image.open(png_path).resize((64, 64), Image.Resampling.LANCZOS)

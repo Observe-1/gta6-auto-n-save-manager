@@ -154,6 +154,15 @@ class InGameOverlay:
             self._win = None
 
     def _load_icons(self) -> None:
+        png26 = self._assets_dir / "app_icon_26.png"
+        png64 = self._assets_dir / "app_icon_64.png"
+        if png26.is_file() and png64.is_file():
+            try:
+                self._icon_small = tk.PhotoImage(file=str(png26))
+                self._icon_large = tk.PhotoImage(file=str(png64))
+                return
+            except Exception:
+                pass
         png = self._assets_dir / "app_icon.png"
         if not png.is_file():
             return

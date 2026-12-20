@@ -30,15 +30,15 @@ Production-ready, safety-first Save Manager & 100% Silent Background Autosaver f
 
 ---
 
-## Quick Start (Windows 11)
-1. **Requirements:** Python 3.10+ (`pip install -r requirements.txt`).
-2. **Install into VODKA Mods Section (Recommended):**
-   - Double-click **`Install-VODKA-Mod.cmd`** (builds `GTA6SaveManager.asi` for your install folder, installs it into `%LOCALAPPDATA%\VODKA\mods\`, and deploys the VISE silent Luau script into `%LOCALAPPDATA%\VODKA\scripts\`).
-   - Open **VODKA Launcher → Mods** and enable `GTA6SaveManager.asi`.
-   - Launch GTA 6 normally and press **`F2`** (or **`LB + D-Pad Down`**) anytime!
-3. **Optional Branded Shortcuts:**
-   - Run `powershell -ExecutionPolicy Bypass -File .\Create-Shortcuts.ps1` (add `-Desktop` to also add shortcuts to your Desktop).
-   - Or launch manually via **`Start-Save-Manager.cmd`** (In-Game Mode) or **`Start-Companion-App.cmd`** (Desktop Companion App).
+## Quick Start (Single-File `.asi` — Recommended)
+1. Download **`GTA6-Enhanced-Save-Manager-v3.0.0.zip`** (or `GTA6SaveManager.asi`) from **Releases**.
+2. Drop **`GTA6SaveManager.asi`** directly into your VODKA `mods` folder:
+   `%LOCALAPPDATA%\VODKA\mods\GTA6SaveManager.asi`
+   *(No Python installation or extra folders required — everything is self-contained inside the `.asi`!)*
+3. Open **VODKA Launcher → Mods → Refresh**, toggle **`GTA6SaveManager.asi` ON**, and launch GTA 6.
+4. Press **`F2`** (or Xbox **`LB + D-Pad Down`**) in-game to open the Save Manager menu.
 
-## Building a Distribution Package
-Run `powershell -ExecutionPolicy Bypass -File .\Package-Release.ps1` to produce a clean, portable ZIP + `SHA256SUMS.txt` in `dist/`.
+*(For developers running directly from source: `pip install -r requirements.txt` and run `Install-VODKA-Mod.cmd` or `Start-Save-Manager.cmd`.)*
+
+## Building the Single-File `.asi` Release
+Run `powershell -ExecutionPolicy Bypass -File .\Package-Release.ps1` to build `dist/GTA6SaveManager.asi`, `dist/README.txt`, `dist/GTA6-Enhanced-Save-Manager-v3.0.0.zip`, and `dist/SHA256SUMS.txt`.

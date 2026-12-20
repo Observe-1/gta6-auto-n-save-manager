@@ -4,12 +4,21 @@ from __future__ import annotations
 import argparse
 import ctypes
 import json
+import os
 import sys
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
+
+# If running from the self-contained standalone .asi runtime, pin Tcl/Tk to bundled folders
+_bundled_tcl = BASE_DIR / "tcl" / "tcl8.6"
+_bundled_tk = BASE_DIR / "tcl" / "tk8.6"
+if _bundled_tcl.is_dir():
+    os.environ["TCL_LIBRARY"] = str(_bundled_tcl)
+if _bundled_tk.is_dir():
+    os.environ["TK_LIBRARY"] = str(_bundled_tk)
 
 from core.logging_setup import setup_logging
 from core.models import AppConfig
@@ -55,12 +64,20 @@ def load_or_create_config(base_dir: Path, detected_save_root: str, detected_vodk
     return cfg
 
 
+def _resolve_data_dir(base_dir: Path) -> Path:
+    """When unpacked by standalone GTA6SaveManager.asi into %LOCALAPPDATA%/GTA6SaveManager/runtime/vX.Y.Z,
+    keep user saves, DB, config, and logs in %LOCALAPPDATA%/GTA6SaveManager so upgrades preserve everything."""
+    if base_dir.parent.name.lower() == "runtime" and base_dir.parent.parent.name.lower() == "gta6savemanager":
+        return base_dir.parent.parent
+    return base_dir
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=f"GTA 6 Enhanced Save Manager v{__version__}")
     parser.add_argument(
         "--in-game",
         action="store_true",
-        help="Start in V2 In-Game-First Mode (hides optional desktop companion window until requested via F2 menu).",
+        help="Start in V3 In-Game-First Mode (hides optional desktop companion window until requested via F2 menu).",
     )
     parser.add_argument(
         "--companion",
@@ -75,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--self-test",
         action="store_true",
-        help="Run automated V2 GUI + In-Game Menu + 3s Warning HUD + Decoder verification and exit.",
+        help="Run automated V3 GUI + In-Game Menu + 3s Warning HUD + Decoder verification and exit.",
     )
     parser.add_argument(
         "--no-recovery-popup",
@@ -93,25 +110,35 @@ def main(argv: list[str] | None = None) -> int:
         if mutex is None:
             return 0
 
-    logger = setup_logging(BASE_DIR / "logs")
+    data_dir = _resolve_data_dir(BASE_DIR)
+    logger = setup_logging(data_dir / "logs")
     env = detect_environment()
+    try:
+        from vodka_mod.vodka_installer import ensure_vise_script_deployed
+
+        ensure_vise_script_deployed(BASE_DIR)
+    except Exception:
+        pass
+
     logger.info(
-        "Starting v%s | runtime=%s save_root=%s vodka_exe=%s in_game=%s watch_game=%s",
+        "Starting v%s | runtime=%s data_dir=%s save_root=%s vodka_exe=%s in_game=%s watch_game=%s",
         __version__,
         env.runtime_name,
+        data_dir,
         env.save_root,
         env.vodka_exe,
         args.in_game,
         args.watch_game,
     )
 
-    config = load_or_create_config(BASE_DIR, env.save_root, env.vodka_exe)
+    config = load_or_create_config(data_dir, env.save_root, env.vodka_exe)
     in_game_only = bool(args.in_game) if (args.in_game or args.companion) else bool(config.start_in_game_only)
     if args.self_test:
         in_game_only = False
 
     app = SaveManagerApp(
         base_dir=BASE_DIR,
+        data_dir=data_dir,
         env=env,
         config=config,
         in_game_only=in_game_only,

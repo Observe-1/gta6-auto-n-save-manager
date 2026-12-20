@@ -99,11 +99,13 @@ class SaveManagerApp:
         env: DetectedEnvironment,
         config: AppConfig,
         *,
+        data_dir: Optional[Path] = None,
         in_game_only: bool = False,
         watch_game: bool = False,
         show_recovery_popup: bool = True,
     ):
         self.base_dir = base_dir
+        self.data_dir = data_dir or base_dir
         self.assets_dir = base_dir / "assets"
         self.env = env
         self.in_game_only = in_game_only
@@ -114,7 +116,7 @@ class SaveManagerApp:
         def parser_adapter(path: Path, source_type: str) -> Dict:
             return self.parser.parse(path, source_type).to_manager_dict()
 
-        self.manager = SaveManager(base_dir=base_dir, config=config, parser_fn=parser_adapter)
+        self.manager = SaveManager(base_dir=self.data_dir, config=config, parser_fn=parser_adapter)
 
         self.safe_trigger = SilentBackgroundArchiverTrigger(require_game_running=False)
         vodka_dir = Path(env.vodka_dir) if env.vodka_dir else None
@@ -291,6 +293,15 @@ class SaveManagerApp:
     # ------------------------------------------------------------------
 
     def _load_ui_icons(self) -> None:
+        png34 = self.assets_dir / "app_icon_34.png"
+        png92 = self.assets_dir / "app_icon_92.png"
+        if png34.is_file() and png92.is_file():
+            try:
+                self._hdr_icon_ref = tk.PhotoImage(file=str(png34))
+                self._about_icon_ref = tk.PhotoImage(file=str(png92))
+                return
+            except Exception:
+                pass
         png = self.assets_dir / "app_icon.png"
         if not png.is_file():
             return
