@@ -1,21 +1,22 @@
 ====================================================================
-  GTA 6 ENHANCED SAVE MANAGER v3.0.0 — SINGLE-FILE VODKA MOD (.ASI)
+  GTA 6 ENHANCED SAVE MANAGER v3.1.0 — NATIVE SINGLE-FILE .ASI MOD
 ====================================================================
 
-ONE FILE. ZERO SETUP. ZERO PYTHON INSTALL NEEDED.
+ONE ~840 KB NATIVE C++ .ASI FILE. ZERO PYTHON. ZERO SETUP.
 
 WHAT IT DOES
 ------------
-- Unlimited archived save slots (breaks the 15-slot cap) with SHA-256
-  integrity checks, Favorites/Lock protection, Restore Bin, tags & notes.
-- Full read-only Save Info decoding (Mission, Completion %, Cash,
-  Playtime, Location, Garage Vehicles, Outfits, Health/Clock & Diff).
+- Unlimited archived save slots (breaks the 15-slot cap) with Windows CNG
+  SHA-256 verification, Favorites/Lock protection, Restore Bin & Save Diff.
+- Full read-only ASAV v2 / JSAV v3 Save Info decoding (Mission, Completion %,
+  Money, Playtime, Leonida Region & Coords, Health/Armor/Clock, Garage
+  Vehicles & Outfits) — never modifies your raw binary save files.
 - 100% Silent Background Timed Autosave (never pauses the game, never
   sends keyboard macros, works while driving/moving/in combat; auto-deploys
   the VISE Luau `_REQUEST_AUTO_SAVE` script for true engine saves).
-- In-Game Menu toggled with F2 (or Controller: LB + D-Pad Down), plus
-  optional Desktop Companion App (Story Timeline, One-Click Undo Last Load,
-  Library Health / Dedup / Full Backup ZIP).
+- Native dark-mode In-Game Menu toggled with F2 (or Controller: LB + D-Pad Down),
+  plus F8 to toggle Silent Autosave, Story Timeline, One-Click Undo Last Load,
+  and Library Health tools (Verify All SHA-256 & Deduplicate Unlocked).
 
 INSTALL (2 STEPS)
 -----------------
@@ -26,11 +27,9 @@ INSTALL (2 STEPS)
 2. Open VODKA Launcher -> Mods -> Refresh -> Toggle `GTA6SaveManager.asi` ON.
 
 3. Launch GTA 6!
-   - First launch unpacks the built-in runtime cleanly into:
-        %LOCALAPPDATA%\GTA6SaveManager\
-     (Nothing is ever written to VODKA's root folder — VODKA v0.8.1 safe!)
    - Press `F2` (or `LB + D-Pad Down`) in-game to open the Save Manager menu.
-   - Click "Desktop App" inside the F2 menu anytime for the full dashboard.
+   - All your archived saves & metadata are stored cleanly outside VODKA's
+     root folder in `%LOCALAPPDATA%\GTA6SaveManager\` (VODKA v0.8.1 safe!).
 
 UNINSTALL
 ---------
@@ -39,8 +38,8 @@ Delete `%LOCALAPPDATA%\VODKA\mods\GTA6SaveManager.asi`.
 
 SAFETY & SOURCE CODE
 --------------------
+- Pure native C++20 Win32 DLL (zero bundled runtimes, zero child processes).
 - Single-player only. Contains ZERO Rockstar Games files or assets.
-- Never modifies your raw save binaries (all metadata lives in a local DB).
 - 100% open-source (MIT License):
   https://github.com/Observe-1/gta6-auto-n-save-manager
 ====================================================================
