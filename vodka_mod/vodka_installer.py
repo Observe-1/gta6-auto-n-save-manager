@@ -49,24 +49,30 @@ def is_vise_runtime_installed() -> bool:
 
 
 def get_mod_status(base_dir: Path) -> Tuple[bool, str]:
+    vd = get_vodka_dir()
     mods_dir = get_vodka_mods_dir()
-    if mods_dir is None:
+    if vd is None or mods_dir is None:
         return False, "VODKA installation directory not detected."
-    target = mods_dir / ASI_FILENAME
+    plugins_dir = vd / "plugins"
     scripts_dir = get_vodka_scripts_dir()
     luau_installed = bool(scripts_dir and (scripts_dir / VISE_SCRIPT_NAME).is_file())
     vise_ready = is_vise_runtime_installed()
 
-    if target.is_file():
+    target_plugins = plugins_dir / ASI_FILENAME
+    target_mods = mods_dir / ASI_FILENAME
+    installed_path = target_plugins if target_plugins.is_file() else (target_mods if target_mods.is_file() else None)
+
+    if installed_path is not None:
         vise_note = (
             "VISE Luau Active (true in-engine _REQUEST_AUTO_SAVE)"
             if (vise_ready and luau_installed)
             else "Silent Background Mode active (install VISE in VODKA Launcher for direct engine _REQUEST_AUTO_SAVE)"
         )
-        return True, f"Installed: {target}  •  {vise_note}"
+        return True, f"Installed: {installed_path}  •  {vise_note}"
+    expected_dir = plugins_dir if vise_ready else mods_dir
     return (
         False,
-        f"Not yet installed in {mods_dir}. Click Install to add GTA6SaveManager.asi to VODKA's Mods section.",
+        f"Not yet installed in {expected_dir}. Click Install to add GTA6SaveManager.asi.",
     )
 
 

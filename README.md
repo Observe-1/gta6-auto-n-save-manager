@@ -10,6 +10,18 @@ Breaks GTA 6's default 15-slot save limit with unlimited SHA-256-verified save s
 
 ---
 
+## Screenshots
+
+| In-Game Save Library & Decoded Save Info | 100% Silent Background Autosave (VISE) |
+| :---: | :---: |
+| ![In-Game Save Library & Decoded Save Info](docs/screenshots/saves-and-info.png) | ![Silent Background Autosave](docs/screenshots/silent-autosave.png) |
+
+| Side-by-Side Save Compare / Diff | About & Version History (`v3.1.0`) |
+| :---: | :---: |
+| ![Side-by-Side Save Compare / Diff](docs/screenshots/save-compare-diff.png) | ![About v3.1.0](docs/screenshots/about-v3.1.0.png) |
+
+---
+
 ## Installation
 
 > **Zero dependencies:** Everything is compiled natively into **one `GTA6SaveManager.asi` file** — no Python installation, no installer scripts, and no extra folders required.
