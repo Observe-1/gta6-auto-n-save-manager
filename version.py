@@ -2,13 +2,23 @@
 
 APP_NAME = "GTA 6 Enhanced Save Manager"
 APP_ID = "Observe1.GTA6EnhancedSaveManager.V3"
-__version__ = "3.1.0"
-BUILD_DATE = "2026-12-20"
-TARGET_RUNTIME = "VODKA v0.8.1 / LARP"
+__version__ = "3.2.0"
+BUILD_DATE = "2026-12-21"
+TARGET_RUNTIME = "VODKA v0.8.1+ / LarpMoreBetter / LARP"
 REPO_URL = "https://github.com/Observe-1/gta6-auto-n-save-manager"
 VISE_RELEASES_URL = "https://github.com/letilav0/VISE/releases/latest"
 
 CHANGELOG = [
+    (
+        "v3.2.0",
+        "2026-12-21",
+        [
+            "Multi-runner auto-detection: automatically supports VODKA v0.8.1+, portable LarpMoreBetter (bin\\..\\data\\7952987A\\saves), LARP_DATA_DIR / VICTORY_DATA_DIR / VODKA_DATA_DIR env vars, and custom runners",
+            "New in-game Settings tab with native folder pickers for Save Root & Runner/VISE directory, plus configurable Toggle & Autosave hotkeys (e.g. switch F2 to F4 when LMB uses F2 for cursor lock)",
+            "Optional GTA6SaveManager.ini config file (beside GTA6SaveManager.asi for portable setups or in %LOCALAPPDATA%\\GTA6SaveManager\\) with [paths] and [hotkeys] sections",
+            "Automatic runner-aware VISE silent autosave script deployment (deploys into the active runner's scripts\\ folder when vise-luau.asi is detected)",
+        ],
+    ),
     (
         "v3.1.0",
         "2026-12-20",

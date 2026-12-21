@@ -25,7 +25,64 @@ namespace fs = std::filesystem;
 
 namespace savemgr {
 
-inline const char* kAppVersion = "3.1.0";
+inline const char* kAppVersion = "3.2.0";
+
+inline std::string Trim(std::string s) {
+    auto is_ws = [](unsigned char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
+    while (!s.empty() && is_ws((unsigned char)s.front())) s.erase(s.begin());
+    while (!s.empty() && is_ws((unsigned char)s.back())) s.pop_back();
+    return s;
+}
+
+inline std::string ToUpperAscii(std::string s) {
+    for (char& c : s) {
+        if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+    }
+    return s;
+}
+
+inline std::string StripQuotes(std::string s) {
+    s = Trim(std::move(s));
+    if (s.size() >= 2 &&
+        ((s.front() == '"' && s.back() == '"') || (s.front() == '\'' && s.back() == '\''))) {
+        return s.substr(1, s.size() - 2);
+    }
+    return s;
+}
+
+inline int ParseVirtualKey(const std::string& raw, int fallback_vk) {
+    std::string k = ToUpperAscii(Trim(raw));
+    if (k.empty()) return fallback_vk;
+    if (k == "INSERT" || k == "INS") return VK_INSERT;
+    if (k == "HOME") return VK_HOME;
+    if (k == "END") return VK_END;
+    if (k == "PAGEUP" || k == "PGUP") return VK_PRIOR;
+    if (k == "PAGEDOWN" || k == "PGDN") return VK_NEXT;
+    if (k == "PAUSE" || k == "PAUSEBREAK") return VK_PAUSE;
+    if (k == "SCROLLLOCK" || k == "SCROLL") return VK_SCROLL;
+    if (k.size() >= 2 && k[0] == 'F') {
+        bool all_dig = true;
+        for (size_t i = 1; i < k.size(); ++i) {
+            if (k[i] < '0' || k[i] > '9') { all_dig = false; break; }
+        }
+        if (all_dig) {
+            int n = std::atoi(k.c_str() + 1);
+            if (n >= 1 && n <= 12) return VK_F1 + (n - 1);
+        }
+    }
+    if (k.size() == 4 && k.rfind("NUM", 0) == 0 && k[3] >= '0' && k[3] <= '9') {
+        return VK_NUMPAD0 + (k[3] - '0');
+    }
+    if (k.size() == 1 && ((k[0] >= 'A' && k[0] <= 'Z') || (k[0] >= '0' && k[0] <= '9'))) {
+        return (int)(unsigned char)k[0];
+    }
+    if (k.size() > 2 && k[0] == '0' && k[1] == 'X') {
+        char* endp = nullptr;
+        long val = std::strtol(k.c_str() + 2, &endp, 16);
+        if (endp != k.c_str() + 2 && val > 0 && val < 255) return (int)val;
+    }
+    return fallback_vk;
+}
 
 inline std::string Utf8FromWide(const std::wstring& w) {
     if (w.empty()) return "";
@@ -50,6 +107,20 @@ inline std::string ExpandEnvUtf8(const wchar_t* expr) {
     DWORD n = ExpandEnvironmentStringsW(expr, buf, 1024);
     if (n == 0 || n >= 1024) return "";
     return Utf8FromWide(buf);
+}
+
+inline std::string GetModulePathUtf8(HMODULE mod) {
+    wchar_t buf[MAX_PATH * 2] = {};
+    DWORD n = GetModuleFileNameW(mod, buf, (DWORD)(sizeof(buf) / sizeof(buf[0])));
+    if (n == 0 || n >= (DWORD)(sizeof(buf) / sizeof(buf[0]))) return "";
+    return Utf8FromWide(std::wstring(buf, n));
+}
+
+inline std::string GetEnvUtf8(const wchar_t* name) {
+    wchar_t buf[2048] = {};
+    DWORD n = GetEnvironmentVariableW(name, buf, (DWORD)(sizeof(buf) / sizeof(buf[0])));
+    if (n == 0 || n >= (DWORD)(sizeof(buf) / sizeof(buf[0]))) return "";
+    return Utf8FromWide(std::wstring(buf, n));
 }
 
 inline std::string NowIsoUtc() {
@@ -143,19 +214,50 @@ struct AppSettings {
     bool show_toast_notifications = true;
     bool auto_tag_milestones = true;
     std::string custom_save_root;
+    std::string custom_runner_dir;
+    std::string custom_scripts_dir;
+    std::string toggle_hotkey = "F2";
+    std::string autosave_hotkey = "F8";
     std::string last_pre_swap_backup_id;
     int next_slot_number = 1;
     uint64_t vise_nonce = 0;
 };
 
+struct IniOverrides {
+    std::string save_root;
+    std::string runner_dir;
+    std::string scripts_dir;
+    std::string data_dir;
+    std::string toggle_hotkey;
+    std::string autosave_hotkey;
+    std::string loaded_from;
+};
+
 class SaveManager {
 public:
-    explicit SaveManager(const fs::path& custom_data_dir = fs::path()) {
+    explicit SaveManager(const fs::path& custom_data_dir = fs::path(),
+                         const fs::path& plugin_dir = fs::path(),
+                         const fs::path& host_dir = fs::path())
+        : plugin_dir_(plugin_dir), host_dir_(host_dir) {
+        if (host_dir_.empty()) {
+            std::string exe_p = GetModulePathUtf8(nullptr);
+            if (!exe_p.empty()) host_dir_ = fs::path(exe_p).parent_path();
+        }
+        if (plugin_dir_.empty()) {
+            plugin_dir_ = host_dir_;
+        }
+
+        // Load optional GTA6SaveManager.ini BEFORE finalizing data_root_ so data_dir can be overridden.
+        std::string local = ExpandEnvUtf8(L"%LOCALAPPDATA%");
+        fs::path default_data = fs::path(local) / "GTA6SaveManager";
+        LoadIniOverrides(default_data);
+
         if (!custom_data_dir.empty()) {
             data_root_ = custom_data_dir;
+        } else if (!ini_.data_dir.empty()) {
+            data_root_ = fs::path(ini_.data_dir);
         } else {
-            std::string local = ExpandEnvUtf8(L"%LOCALAPPDATA%");
-            data_root_ = fs::path(local) / "GTA6SaveManager";
+            data_root_ = default_data;
         }
         archives_dir_ = data_root_ / "archives";
         restore_dir_ = data_root_ / "restore_bin";
@@ -168,11 +270,17 @@ public:
         fs::create_directories(db_file_.parent_path(), ec);
         fs::create_directories(log_file_.parent_path(), ec);
 
-        DetectEnvironment();
         LoadLibraryLocked();
+        ApplyIniDefaultsToSettingsLocked();
+        DetectEnvironment();
         DeployViseLuauScript();
         Log("Initialized GTA 6 Enhanced Save Manager v" + std::string(kAppVersion) +
-            " | save_root=" + save_root_.string() + " | vodka_dir=" + vodka_dir_.string());
+            " | runner=" + runner_name_ +
+            " | save_root=" + SaveRoot().string() + " (" + save_root_source_ + ")" +
+            " | runner_dir=" + RunnerDir().string() +
+            " | scripts_dir=" + ScriptsDir().string() +
+            " | vise=" + (vise_installed_ ? "yes" : "no") +
+            " | hotkeys=" + GetToggleHotkey() + "/" + GetAutosaveHotkey());
     }
 
     ~SaveManager() { StopBackgroundLoop(); }
@@ -189,8 +297,108 @@ public:
         std::lock_guard<std::mutex> lk(mtx_);
         return settings_.custom_save_root.empty() ? save_root_ : fs::path(settings_.custom_save_root);
     }
-    fs::path VodkaDir() const { return vodka_dir_; }
-    bool IsViseInstalled() const { return vise_installed_; }
+    fs::path RunnerDir() const {
+        std::lock_guard<std::mutex> lk(mtx_);
+        return settings_.custom_runner_dir.empty() ? runner_dir_ : fs::path(settings_.custom_runner_dir);
+    }
+    fs::path VodkaDir() const { return RunnerDir(); }
+    fs::path ScriptsDir() const {
+        std::lock_guard<std::mutex> lk(mtx_);
+        if (!settings_.custom_scripts_dir.empty()) return fs::path(settings_.custom_scripts_dir);
+        if (!scripts_dir_.empty()) return scripts_dir_;
+        fs::path rd = settings_.custom_runner_dir.empty() ? runner_dir_ : fs::path(settings_.custom_runner_dir);
+        return rd.empty() ? fs::path() : (rd / "scripts");
+    }
+    fs::path IniConfigPath() const {
+        if (!ini_.loaded_from.empty()) return fs::path(ini_.loaded_from);
+        return data_root_ / "GTA6SaveManager.ini";
+    }
+    std::string RunnerName() const {
+        std::lock_guard<std::mutex> lk(mtx_);
+        return runner_name_;
+    }
+    std::string SaveRootSource() const {
+        std::lock_guard<std::mutex> lk(mtx_);
+        if (!settings_.custom_save_root.empty()) return "Custom (Saved Setting)";
+        return save_root_source_;
+    }
+    std::string GetToggleHotkey() const {
+        std::lock_guard<std::mutex> lk(mtx_);
+        return settings_.toggle_hotkey.empty() ? "F2" : settings_.toggle_hotkey;
+    }
+    std::string GetAutosaveHotkey() const {
+        std::lock_guard<std::mutex> lk(mtx_);
+        return settings_.autosave_hotkey.empty() ? "F8" : settings_.autosave_hotkey;
+    }
+    int GetToggleHotkeyVk() const { return ParseVirtualKey(GetToggleHotkey(), VK_F2); }
+    int GetAutosaveHotkeyVk() const { return ParseVirtualKey(GetAutosaveHotkey(), VK_F8); }
+    bool IsViseInstalled() const {
+        std::lock_guard<std::mutex> lk(mtx_);
+        return vise_installed_;
+    }
+
+    void SetCustomSaveRoot(const std::string& path_str) {
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            settings_.custom_save_root = StripQuotes(path_str);
+            SaveLibraryLocked();
+        }
+        DetectEnvironment();
+        WriteIniConfig();
+        Log("Updated custom_save_root=" + (path_str.empty() ? "(auto)" : path_str) +
+            " -> effective=" + SaveRoot().string());
+    }
+
+    void SetCustomRunnerDir(const std::string& path_str) {
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            settings_.custom_runner_dir = StripQuotes(path_str);
+            settings_.custom_scripts_dir.clear();
+            SaveLibraryLocked();
+        }
+        DetectEnvironment();
+        DeployViseLuauScript();
+        WriteIniConfig();
+        Log("Updated custom_runner_dir=" + (path_str.empty() ? "(auto)" : path_str) +
+            " -> effective=" + RunnerDir().string() + " | vise=" + (vise_installed_ ? "yes" : "no"));
+    }
+
+    void SetHotkeys(const std::string& toggle_key, const std::string& autosave_key) {
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            if (!toggle_key.empty()) settings_.toggle_hotkey = Trim(toggle_key);
+            if (!autosave_key.empty()) settings_.autosave_hotkey = Trim(autosave_key);
+            SaveLibraryLocked();
+        }
+        WriteIniConfig();
+        Log("Updated hotkeys: toggle=" + GetToggleHotkey() + ", autosave=" + GetAutosaveHotkey());
+    }
+
+    void ReDetectPaths() {
+        DetectEnvironment();
+        DeployViseLuauScript();
+    }
+
+    bool WriteIniConfig() const {
+        AppSettings s = GetSettings();
+        fs::path target = data_root_ / "GTA6SaveManager.ini";
+        std::error_code ec;
+        fs::create_directories(target.parent_path(), ec);
+        std::ofstream f(target, std::ios::binary | std::ios::trunc);
+        if (!f) return false;
+        f << "# GTA 6 Enhanced Save Manager v" << kAppVersion << " configuration\n"
+          << "# Leave any path blank for automatic runner/save detection.\n"
+          << "# You can also place a copy of this file beside GTA6SaveManager.asi for portable setups.\n\n"
+          << "[paths]\n"
+          << "save_root = " << s.custom_save_root << "\n"
+          << "runner_dir = " << s.custom_runner_dir << "\n"
+          << "scripts_dir = " << s.custom_scripts_dir << "\n"
+          << "data_dir = " << ini_.data_dir << "\n\n"
+          << "[hotkeys]\n"
+          << "toggle = " << (s.toggle_hotkey.empty() ? "F2" : s.toggle_hotkey) << "\n"
+          << "autosave = " << (s.autosave_hotkey.empty() ? "F8" : s.autosave_hotkey) << "\n";
+        return true;
+    }
 
     AppSettings GetSettings() const {
         std::lock_guard<std::mutex> lk(mtx_);
@@ -203,6 +411,7 @@ public:
             settings_ = s;
             SaveLibraryLocked();
         }
+        DetectEnvironment();
         WriteViseConfig();
     }
 
@@ -743,13 +952,19 @@ public:
 
 private:
     fs::path data_root_;
+    fs::path plugin_dir_;
+    fs::path host_dir_;
     fs::path archives_dir_;
     fs::path restore_dir_;
     fs::path db_file_;
     fs::path log_file_;
     fs::path save_root_;
-    fs::path vodka_dir_;
+    fs::path runner_dir_;
+    fs::path scripts_dir_;
+    std::string runner_name_ = "Auto";
+    std::string save_root_source_ = "Not Found";
     bool vise_installed_ = false;
+    IniOverrides ini_;
 
     mutable std::mutex mtx_;
     std::mutex log_mtx_;
@@ -761,48 +976,244 @@ private:
     std::atomic<bool> running_{false};
     std::thread bg_thread_;
 
+    static bool HasViseLuauInDir(const fs::path& dir) {
+        std::error_code ec;
+        if (dir.empty() || !fs::is_directory(dir, ec)) return false;
+        return fs::is_regular_file(dir / "plugins" / "vise-luau.asi", ec) ||
+               fs::is_regular_file(dir / "mods" / "vise-luau.asi", ec) ||
+               fs::is_regular_file(dir / "vise" / "plugins" / "vise-luau.asi", ec);
+    }
+
+    static bool FindSavesUnderDataDir(const fs::path& data_dir, fs::path& out_saves) {
+        std::error_code ec;
+        if (data_dir.empty() || !fs::is_directory(data_dir, ec)) return false;
+        // Prefer standard GTA 6 Title ID 7952987A
+        fs::path direct = data_dir / "7952987A" / "saves";
+        if (fs::is_directory(direct, ec)) {
+            out_saves = direct;
+            return true;
+        }
+        // Fallback: check data_dir/saves directly
+        fs::path flat = data_dir / "saves";
+        if (fs::is_directory(flat, ec)) {
+            out_saves = flat;
+            return true;
+        }
+        // Fallback: scan data_dir/*/saves
+        for (const auto& e : fs::directory_iterator(data_dir, ec)) {
+            if (!e.is_directory(ec)) continue;
+            fs::path cand = e.path() / "saves";
+            if (fs::is_directory(cand, ec)) {
+                out_saves = cand;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static std::string InferRunnerName(const fs::path& dir) {
+        std::error_code ec;
+        if (dir.empty()) return "Unknown";
+        std::string leaf = ToUpperAscii(dir.filename().string());
+        std::string parent_leaf = ToUpperAscii(dir.parent_path().filename().string());
+        if (leaf.find("VODKA") != std::string::npos || fs::is_regular_file(dir / "vodka.exe", ec)) {
+            return "VODKA";
+        }
+        if (leaf.find("LARP") != std::string::npos || parent_leaf.find("LARP") != std::string::npos ||
+            fs::is_regular_file(dir / "larp.exe", ec) || fs::is_regular_file(dir / "larp-znver5.exe", ec) ||
+            fs::is_regular_file(dir.parent_path() / "lmb.toml", ec)) {
+            return "LarpMoreBetter";
+        }
+        if (fs::is_regular_file(dir / "victory.exe", ec)) return "Victory";
+        return dir.filename().string().empty() ? "Custom Runner" : dir.filename().string();
+    }
+
+    void ParseIniFile(const fs::path& path) {
+        std::ifstream f(path, std::ios::binary);
+        if (!f) return;
+        std::string line, section;
+        while (std::getline(f, line)) {
+            line = Trim(line);
+            if (line.empty() || line[0] == '#' || line[0] == ';') continue;
+            if (line.front() == '[' && line.back() == ']') {
+                section = ToUpperAscii(Trim(line.substr(1, line.size() - 2)));
+                continue;
+            }
+            size_t eq = line.find('=');
+            if (eq == std::string::npos) continue;
+            std::string key = ToUpperAscii(Trim(line.substr(0, eq)));
+            std::string val = StripQuotes(line.substr(eq + 1));
+            if (section == "PATHS" || section.empty()) {
+                if (key == "SAVE_ROOT" && !val.empty()) ini_.save_root = val;
+                else if (key == "RUNNER_DIR" && !val.empty()) ini_.runner_dir = val;
+                else if (key == "SCRIPTS_DIR" && !val.empty()) ini_.scripts_dir = val;
+                else if (key == "DATA_DIR" && !val.empty()) ini_.data_dir = val;
+            } else if (section == "HOTKEYS") {
+                if (key == "TOGGLE" && !val.empty()) ini_.toggle_hotkey = val;
+                else if (key == "AUTOSAVE" && !val.empty()) ini_.autosave_hotkey = val;
+            }
+        }
+        ini_.loaded_from = path.string();
+    }
+
+    void LoadIniOverrides(const fs::path& default_data_dir) {
+        std::error_code ec;
+        std::vector<fs::path> candidates;
+        if (!plugin_dir_.empty()) candidates.push_back(plugin_dir_ / "GTA6SaveManager.ini");
+        if (!host_dir_.empty()) candidates.push_back(host_dir_ / "GTA6SaveManager.ini");
+        candidates.push_back(default_data_dir / "GTA6SaveManager.ini");
+
+        // Deduplicate & load first existing config (plugin/portable wins over global)
+        for (const auto& c : candidates) {
+            if (fs::is_regular_file(c, ec)) {
+                ParseIniFile(c);
+                return;
+            }
+        }
+    }
+
+    void ApplyIniDefaultsToSettingsLocked() {
+        // INI overrides fill in settings when the user hasn't explicitly configured library.json
+        if (settings_.custom_save_root.empty() && !ini_.save_root.empty()) {
+            settings_.custom_save_root = ini_.save_root;
+        }
+        if (settings_.custom_runner_dir.empty() && !ini_.runner_dir.empty()) {
+            settings_.custom_runner_dir = ini_.runner_dir;
+        }
+        if (settings_.custom_scripts_dir.empty() && !ini_.scripts_dir.empty()) {
+            settings_.custom_scripts_dir = ini_.scripts_dir;
+        }
+        if (!ini_.toggle_hotkey.empty()) settings_.toggle_hotkey = ini_.toggle_hotkey;
+        if (!ini_.autosave_hotkey.empty()) settings_.autosave_hotkey = ini_.autosave_hotkey;
+    }
+
     void DetectEnvironment() {
         std::error_code ec;
         std::string local = ExpandEnvUtf8(L"%LOCALAPPDATA%");
         std::string roaming = ExpandEnvUtf8(L"%APPDATA%");
 
-        fs::path v_cand = fs::path(local) / "VODKA";
-        if (fs::is_directory(v_cand, ec)) {
-            vodka_dir_ = v_cand;
-            vise_installed_ = fs::is_regular_file(vodka_dir_ / "plugins" / "vise-luau.asi", ec) ||
-                              fs::is_regular_file(vodka_dir_ / "mods" / "vise-luau.asi", ec) ||
-                              fs::is_regular_file(vodka_dir_ / "vise" / "plugins" / "vise-luau.asi", ec);
+        std::string custom_runner, custom_scripts;
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            custom_runner = settings_.custom_runner_dir;
+            custom_scripts = settings_.custom_scripts_dir;
         }
 
-        // Standard VODKA v0.8.1 GTA 6 Connected Storage root
-        fs::path s_cand = fs::path(roaming) / "app.skuza.vodka" / "data" / "7952987A" / "saves";
-        if (fs::is_directory(s_cand, ec)) {
-            save_root_ = s_cand;
+        // --- 1. Detect runner directory (for VISE scripts/plugins) ---
+        fs::path detected_runner;
+        if (!custom_runner.empty() && fs::is_directory(fs::path(custom_runner), ec)) {
+            detected_runner = fs::path(custom_runner);
         } else {
-            // Fallback: scan app.skuza.vodka/data/*/saves
-            fs::path vdata = fs::path(roaming) / "app.skuza.vodka" / "data";
-            if (fs::is_directory(vdata, ec)) {
-                for (const auto& e : fs::directory_iterator(vdata, ec)) {
-                    if (fs::is_directory(e.path() / "saves", ec)) {
-                        save_root_ = e.path() / "saves";
+            std::vector<fs::path> runner_candidates;
+            if (!host_dir_.empty()) runner_candidates.push_back(host_dir_);
+            if (!plugin_dir_.empty()) {
+                runner_candidates.push_back(plugin_dir_);
+                runner_candidates.push_back(plugin_dir_.parent_path());
+            }
+            if (!local.empty()) {
+                runner_candidates.push_back(fs::path(local) / "VODKA");
+                runner_candidates.push_back(fs::path(local) / "larp-more-better" / "bin");
+                runner_candidates.push_back(fs::path(local) / "larp-more-better");
+            }
+            // Prefer candidate with VISE installed
+            for (const auto& cand : runner_candidates) {
+                if (HasViseLuauInDir(cand)) {
+                    detected_runner = cand;
+                    break;
+                }
+            }
+            // Otherwise fall back to host_dir_ or first existing candidate
+            if (detected_runner.empty()) {
+                for (const auto& cand : runner_candidates) {
+                    if (!cand.empty() && fs::is_directory(cand, ec)) {
+                        detected_runner = cand;
                         break;
                     }
                 }
             }
         }
+
+        // --- 2. Detect live save root ---
+        fs::path detected_saves;
+        std::string source = "Not Found";
+
+        // 2a. Explicit environment variables set by runners (LARP, Victory, VODKA)
+        const wchar_t* env_vars[] = {L"LARP_DATA_DIR", L"VICTORY_DATA_DIR", L"VODKA_DATA_DIR"};
+        for (const wchar_t* ev : env_vars) {
+            std::string val = GetEnvUtf8(ev);
+            if (!val.empty() && FindSavesUnderDataDir(fs::path(val), detected_saves)) {
+                source = "Env: " + Utf8FromWide(ev);
+                break;
+            }
+        }
+
+        // 2b. Runner-relative portable data/ folder (e.g. LarpMoreBetter\bin\..\data\7952987A\saves)
+        if (detected_saves.empty()) {
+            std::vector<fs::path> base_dirs = {detected_runner, host_dir_, plugin_dir_};
+            for (const auto& base : base_dirs) {
+                if (base.empty()) continue;
+                if (FindSavesUnderDataDir(base / "data", detected_saves)) {
+                    source = "Runner-Relative (" + InferRunnerName(base) + ")";
+                    break;
+                }
+                if (FindSavesUnderDataDir(base.parent_path() / "data", detected_saves)) {
+                    source = "Runner-Relative (" + InferRunnerName(base) + ")";
+                    break;
+                }
+            }
+        }
+
+        // 2c. Standard VODKA v0.8.1+ AppData location
+        if (detected_saves.empty() && !roaming.empty()) {
+            if (FindSavesUnderDataDir(fs::path(roaming) / "app.skuza.vodka" / "data", detected_saves)) {
+                source = "VODKA AppData";
+            }
+        }
+
+        // 2d. Common LarpMoreBetter AppData locations
+        if (detected_saves.empty() && !local.empty()) {
+            if (FindSavesUnderDataDir(fs::path(local) / "larp-more-better" / "data", detected_saves) ||
+                FindSavesUnderDataDir(fs::path(local) / "LarpMoreBetter" / "data", detected_saves)) {
+                source = "LARP LocalAppData";
+            }
+        }
+
+        // 2e. Check custom_scripts_dir or detected_runner/scripts
+        fs::path detected_scripts;
+        if (!custom_scripts.empty()) {
+            detected_scripts = fs::path(custom_scripts);
+        } else if (!detected_runner.empty()) {
+            detected_scripts = detected_runner / "scripts";
+        }
+
+        bool vise_ok = HasViseLuauInDir(detected_runner) ||
+                       (!host_dir_.empty() && HasViseLuauInDir(host_dir_)) ||
+                       (!plugin_dir_.empty() && HasViseLuauInDir(plugin_dir_.parent_path()));
+
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            runner_dir_ = detected_runner;
+            scripts_dir_ = detected_scripts;
+            save_root_ = detected_saves;
+            save_root_source_ = source;
+            vise_installed_ = vise_ok;
+            runner_name_ = InferRunnerName(detected_runner.empty() ? host_dir_ : detected_runner);
+        }
     }
 
     void DeployViseLuauScript() {
         std::error_code ec;
-        if (vodka_dir_.empty()) return;
-        fs::path scripts = vodka_dir_ / "scripts";
+        fs::path scripts = ScriptsDir();
+        if (scripts.empty()) return;
+        // Only deploy the Luau script when VISE is actually present (avoid cluttering non-VISE installs)
+        if (!IsViseInstalled()) return;
         fs::path lib = scripts / "lib";
         fs::create_directories(lib, ec);
         fs::path script_file = scripts / "gta6_save_manager_autosave.luau";
         if (!fs::is_regular_file(script_file, ec)) {
             std::ofstream f(script_file);
             if (f) {
-                f << "-- GTA 6 Enhanced Save Manager v3.1.0 - 100% Silent Native Autosave (VISE Luau)\n"
+                f << "-- GTA 6 Enhanced Save Manager v" << kAppVersion << " - 100% Silent Native Autosave (VISE Luau)\n"
                   << "-- Calls GTA VI native MISC::_REQUEST_AUTO_SAVE on the game script tick thread.\n"
                   << "-- Zero pause menu, zero keyboard inputs, works while moving/driving/in combat.\n"
                   << "local cfg_ok, cfg = pcall(require, \"save_mgr_cfg\")\n"
@@ -854,8 +1265,8 @@ private:
 
     void WriteViseConfig() {
         std::error_code ec;
-        if (vodka_dir_.empty()) return;
-        fs::path scripts = vodka_dir_ / "scripts";
+        fs::path scripts = ScriptsDir();
+        if (scripts.empty() || !IsViseInstalled()) return;
         fs::path lib = scripts / "lib";
         fs::create_directories(lib, ec);
         AppSettings s = GetSettings();
@@ -1005,6 +1416,10 @@ private:
         st.obj["show_toast_notifications"] = V::Bool(settings_.show_toast_notifications);
         st.obj["auto_tag_milestones"] = V::Bool(settings_.auto_tag_milestones);
         st.obj["custom_save_root"] = V::String(settings_.custom_save_root);
+        st.obj["custom_runner_dir"] = V::String(settings_.custom_runner_dir);
+        st.obj["custom_scripts_dir"] = V::String(settings_.custom_scripts_dir);
+        st.obj["toggle_hotkey"] = V::String(settings_.toggle_hotkey);
+        st.obj["autosave_hotkey"] = V::String(settings_.autosave_hotkey);
         st.obj["last_pre_swap_backup_id"] = V::String(settings_.last_pre_swap_backup_id);
         st.obj["next_slot_number"] = V::Int(settings_.next_slot_number);
         st.obj["vise_nonce"] = V::Int((int64_t)settings_.vise_nonce);
@@ -1083,6 +1498,16 @@ private:
             if (auto* v = st->get("show_toast_notifications")) settings_.show_toast_notifications = v->as_bool(true);
             if (auto* v = st->get("auto_tag_milestones")) settings_.auto_tag_milestones = v->as_bool(true);
             if (auto* v = st->get("custom_save_root")) settings_.custom_save_root = v->as_string();
+            if (auto* v = st->get("custom_runner_dir")) settings_.custom_runner_dir = v->as_string();
+            if (auto* v = st->get("custom_scripts_dir")) settings_.custom_scripts_dir = v->as_string();
+            if (auto* v = st->get("toggle_hotkey")) {
+                std::string hk = v->as_string();
+                if (!hk.empty()) settings_.toggle_hotkey = hk;
+            }
+            if (auto* v = st->get("autosave_hotkey")) {
+                std::string hk = v->as_string();
+                if (!hk.empty()) settings_.autosave_hotkey = hk;
+            }
             if (auto* v = st->get("last_pre_swap_backup_id")) settings_.last_pre_swap_backup_id = v->as_string();
             if (auto* v = st->get("next_slot_number")) settings_.next_slot_number = (int)v->as_int(1);
             if (auto* v = st->get("vise_nonce")) settings_.vise_nonce = (uint64_t)v->as_int(0);

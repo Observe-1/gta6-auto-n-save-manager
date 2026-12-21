@@ -1,4 +1,4 @@
-// GTA 6 Enhanced Save Manager v3.1.0 — 100% Native C++20 VODKA v0.8.1+ ASI Plugin
+// GTA 6 Enhanced Save Manager v3.2.0 — 100% Native C++20 Multi-Runner (VODKA / LarpMoreBetter / LARP) ASI Plugin
 // Zero Python runtime, zero PE overlay, zero child processes, zero dropped executables.
 // Open Source (MIT): https://github.com/Observe-1/gta6-auto-n-save-manager
 
@@ -29,7 +29,9 @@ DWORD WINAPI MainPluginThread(LPVOID) {
         return 0;
     }
 
-    g_mgr = std::make_unique<savemgr::SaveManager>();
+    std::string plugin_path = savemgr::GetModulePathUtf8(g_hInst);
+    fs::path plugin_dir = plugin_path.empty() ? fs::path() : fs::path(plugin_path).parent_path();
+    g_mgr = std::make_unique<savemgr::SaveManager>(fs::path(), plugin_dir, fs::path());
     g_mgr->StartBackgroundLoop();
 
     g_ui = std::make_unique<ui_overlay::NativeOverlayUI>(*g_mgr, g_hInst);
@@ -50,7 +52,7 @@ DWORD WINAPI MainPluginThread(LPVOID) {
 
 // Exported clean diagnostic entrypoint for automated unit testing
 extern "C" __declspec(dllexport) int WINAPI GTA6SaveManager_GetVersion() {
-    return 30100;  // v3.1.0
+    return 30200;  // v3.2.0
 }
 
 BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID /*reserved*/) {

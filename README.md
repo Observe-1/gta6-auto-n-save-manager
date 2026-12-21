@@ -1,6 +1,6 @@
-# GTA 6 Enhanced Save Manager **v3.1.0**
+# GTA 6 Enhanced Save Manager **v3.2.0**
 
-A lightweight, **single-file native C++20 `.asi` mod** (`~840 KB`) for **Grand Theft Auto VI on PC (VODKA v0.8.1+ / LARP)** on Windows 11.
+A lightweight, **single-file native C++20 `.asi` mod** (`~850 KB`) for **Grand Theft Auto VI on PC (VODKA v0.8.1+ / LarpMoreBetter / LARP / Custom Runners)** on Windows 11.
 
 Breaks GTA 6's default 15-slot save limit with unlimited SHA-256-verified save slots, full read-only Save Info decoding, a **100% silent background timed autosaver** (zero pause-menu interruption — works while driving, moving, or in combat), and a built-in dark-mode in-game menu.
 
@@ -44,17 +44,38 @@ Breaks GTA 6's default 15-slot save limit with unlimited SHA-256-verified save s
 
 ---
 
-### Option 2: Manual Installation (VODKA / LARP / Any ASI Loader)
+### Option 2: Manual Installation (VODKA / LarpMoreBetter / LARP / Any ASI Loader)
 
 1. Download **`GTA6SaveManager.asi`** from the [**Latest Release**](https://github.com/Observe-1/gta6-auto-n-save-manager/releases/latest).
 2. Open your `.asi` folder:
    - Press **`Win + R`**, paste the path below, and press **Enter**:
      - Standard VODKA: `%LOCALAPPDATA%\VODKA\mods`
      - VODKA with VISE installed: `%LOCALAPPDATA%\VODKA\plugins`
+     - LarpMoreBetter with VISE: `<LarpMoreBetter>\bin\plugins`
    - *(If you use a custom VODKA or LARP directory, open `<Your-Folder>\mods\` or `<Your-Folder>\plugins\` instead.)*
 3. Copy **`GTA6SaveManager.asi`** into that folder.
-4. Launch GTA 6 through VODKA (if not using VISE, toggle the mod ON in the Launcher's **Mods** tab).
+4. Launch GTA 6 through your runner (if not using VISE, toggle the mod ON in the Launcher's **Mods** tab).
 5. Press **`F2`** (keyboard) or **`LB + D-Pad Down`** (Xbox controller) in-game to open the Save Manager.
+   > **LarpMoreBetter tip:** LMB uses `F2` to free the mouse cursor. Switch the Save Manager hotkey (e.g. to **`F4`**, **`F6`**, or **`Insert`**) in the **Settings** tab or via `GTA6SaveManager.ini`.
+
+---
+
+### Configuration (Auto-Detect + In-Game `Settings` Tab + `GTA6SaveManager.ini`)
+
+`GTA6SaveManager.asi` **automatically detects** VODKA v0.8.1+, portable **LarpMoreBetter** (`bin\..\data\7952987A\saves`), runner environment variables (`LARP_DATA_DIR`, `VICTORY_DATA_DIR`, `VODKA_DATA_DIR`), and your active runner's VISE `scripts\` directory.
+
+You can override any path or hotkey in the in-game **Settings** tab, or by placing a `GTA6SaveManager.ini` file beside `GTA6SaveManager.asi` (portable) or in `%LOCALAPPDATA%\GTA6SaveManager\`:
+```ini
+[paths]
+save_root =
+runner_dir =
+scripts_dir =
+data_dir =
+
+[hotkeys]
+toggle = F2
+autosave = F8
+```
 
 ---
 

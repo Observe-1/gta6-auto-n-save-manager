@@ -1,6 +1,14 @@
 # Changelog
 
-All notable changes to **GTA 6 Enhanced Save Manager (VODKA v0.8.1 / LARP)** are documented here.
+All notable changes to **GTA 6 Enhanced Save Manager (VODKA v0.8.1+ / LarpMoreBetter / LARP)** are documented here.
+
+## [v3.2.0] - 2026-12-21
+### Configurable Multi-Runner Support (VODKA, LarpMoreBetter, Custom)
+- **Smart Auto-Detection:** Automatically resolves the active host executable directory, plugin directory, and VISE `scripts\` folder. Detects live save roots in priority order: custom override (`library.json` / `GTA6SaveManager.ini`) -> `LARP_DATA_DIR` / `VICTORY_DATA_DIR` / `VODKA_DATA_DIR` env vars -> runner-relative `data\7952987A\saves` (portable LarpMoreBetter `bin\..\data\...`) -> `%APPDATA%\app.skuza.vodka\data\...` -> `%LOCALAPPDATA%\larp-more-better\data\...`.
+- **New In-Game `Settings` Tab:** Browse & override **Save Root** and **Runner / VISE Directory** with native Win32 folder pickers, reset to Auto-Detect anytime, open the config folder, and customize **Toggle Menu** (`F2`, `F4`, `F5`, `F6`, `F7`, `F11`, `Insert`, `Home`, `End`) and **Silent Autosave** (`F8`, `F6`, `F7`, `F11`, `Pause`, `ScrollLock`) hotkeys.
+- **Portable `GTA6SaveManager.ini`:** Drop a `GTA6SaveManager.ini` file beside `GTA6SaveManager.asi` (or in `%LOCALAPPDATA%\GTA6SaveManager\`) to configure `[paths]` (`save_root`, `runner_dir`, `scripts_dir`, `data_dir`) and `[hotkeys]` (`toggle`, `autosave`).
+- **Runner-Aware VISE Deployment:** Only deploys `gta6_save_manager_autosave.luau` into the active runner's `scripts\` directory when `vise-luau.asi` is actually detected.
+- Expanded native C++ unit tests covering hotkey parsing, portable LarpMoreBetter runner-relative auto-detection, `GTA6SaveManager.ini` overrides, and `LARP_DATA_DIR` env var detection.
 
 ## [v3.1.0] - 2026-12-20
 ### Pure Native C++20 Single-File `.ASI` Architecture

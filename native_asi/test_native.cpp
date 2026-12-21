@@ -108,6 +108,73 @@ int main() {
         std::printf("[PASS] Native SaveManager core: %s | %s\n", vres.c_str(), dres.c_str());
     }
 
+    // 3. Test hotkey parsing
+    assert(savemgr::ParseVirtualKey("F2", 0) == VK_F2);
+    assert(savemgr::ParseVirtualKey("f4", 0) == VK_F4);
+    assert(savemgr::ParseVirtualKey("Insert", 0) == VK_INSERT);
+    assert(savemgr::ParseVirtualKey("0x73", 0) == 0x73);
+    assert(savemgr::ParseVirtualKey("Pause", 0) == VK_PAUSE);
+    assert(savemgr::ParseVirtualKey("bogus_key", VK_F6) == VK_F6);
+    std::printf("[PASS] Hotkey parser tests!\n");
+
+    // 4. Test portable LarpMoreBetter-style runner-relative save + VISE auto-detection
+    {
+        fs::path larp_root = tmp / "LarpMoreBetter-0.8.1";
+        fs::path larp_bin = larp_root / "bin";
+        fs::path larp_plugins = larp_bin / "plugins";
+        fs::path larp_saves = larp_root / "data" / "7952987A" / "saves" / "0009000000000001";
+        fs::create_directories(larp_plugins, ec);
+        fs::create_directories(larp_saves, ec);
+        { std::ofstream f(larp_plugins / "vise-luau.asi"); f << "stub"; }
+        { std::ofstream f(larp_root / "lmb.toml"); f << "[meta]\n"; }
+
+        savemgr::SaveManager larp_mgr(tmp / "larp_mgr_data", larp_plugins, larp_bin);
+        assert(larp_mgr.RunnerName() == "LarpMoreBetter");
+        assert(larp_mgr.IsViseInstalled());
+        assert(fs::equivalent(larp_mgr.RunnerDir(), larp_bin));
+        assert(fs::equivalent(larp_mgr.SaveRoot(), larp_root / "data" / "7952987A" / "saves"));
+        assert(fs::is_regular_file(larp_bin / "scripts" / "gta6_save_manager_autosave.luau"));
+        std::printf("[PASS] Portable LarpMoreBetter auto-detection + VISE script deployment!\n");
+    }
+
+    // 5. Test GTA6SaveManager.ini override & LARP_DATA_DIR env var override
+    {
+        fs::path ini_plugin_dir = tmp / "portable_plugins";
+        fs::path custom_saves = tmp / "custom_saves_dir";
+        fs::path custom_runner = tmp / "custom_runner_dir";
+        fs::create_directories(ini_plugin_dir, ec);
+        fs::create_directories(custom_saves, ec);
+        fs::create_directories(custom_runner / "plugins", ec);
+        { std::ofstream f(custom_runner / "plugins" / "vise-luau.asi"); f << "stub"; }
+        {
+            std::ofstream f(ini_plugin_dir / "GTA6SaveManager.ini");
+            f << "[paths]\n"
+              << "save_root = " << custom_saves.string() << "\n"
+              << "runner_dir = " << custom_runner.string() << "\n"
+              << "[hotkeys]\n"
+              << "toggle = F4\n"
+              << "autosave = F7\n";
+        }
+        savemgr::SaveManager ini_mgr(tmp / "ini_mgr_data", ini_plugin_dir, ini_plugin_dir);
+        assert(fs::equivalent(ini_mgr.SaveRoot(), custom_saves));
+        assert(fs::equivalent(ini_mgr.RunnerDir(), custom_runner));
+        assert(ini_mgr.GetToggleHotkey() == "F4");
+        assert(ini_mgr.GetAutosaveHotkey() == "F7");
+        assert(ini_mgr.GetToggleHotkeyVk() == VK_F4);
+        assert(ini_mgr.GetAutosaveHotkeyVk() == VK_F7);
+        assert(ini_mgr.IsViseInstalled());
+        std::printf("[PASS] GTA6SaveManager.ini path + hotkey overrides!\n");
+
+        fs::path env_data = tmp / "env_data";
+        fs::create_directories(env_data / "7952987A" / "saves", ec);
+        SetEnvironmentVariableW(L"LARP_DATA_DIR", env_data.wstring().c_str());
+        savemgr::SaveManager env_mgr(tmp / "env_mgr_data", tmp / "empty_p", tmp / "empty_h");
+        SetEnvironmentVariableW(L"LARP_DATA_DIR", nullptr);
+        assert(fs::equivalent(env_mgr.SaveRoot(), env_data / "7952987A" / "saves"));
+        assert(env_mgr.SaveRootSource().find("LARP_DATA_DIR") != std::string::npos);
+        std::printf("[PASS] LARP_DATA_DIR env var auto-detection!\n");
+    }
+
     fs::remove_all(tmp, ec);
     std::printf("ALL_NATIVE_ASI_TESTS_PASSED\n");
     return 0;

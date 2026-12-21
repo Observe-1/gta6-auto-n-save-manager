@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <commctrl.h>
+#include <shlobj.h>
 #include <xinput.h>
 
 #include <algorithm>
@@ -28,7 +29,7 @@ constexpr COLORREF kRed       = RGB(239, 68, 68);
 constexpr COLORREF kText      = RGB(241, 245, 249);
 constexpr COLORREF kMuted     = RGB(148, 163, 184);
 
-enum class Tab { Library = 0, Timeline, Autosave, Health, RestoreBin, About };
+enum class Tab { Library = 0, Timeline, Autosave, Health, RestoreBin, Settings, About };
 
 struct HitButton {
     RECT rc{};
@@ -72,9 +73,11 @@ public:
             }
             if (!keep_running.load()) break;
 
-            // Poll F2 (toggle menu) & F8 (toggle silent autosave)
-            bool f2 = (GetAsyncKeyState(VK_F2) & 0x8000) != 0;
-            bool f8 = (GetAsyncKeyState(VK_F8) & 0x8000) != 0;
+            // Poll configurable toggle & silent autosave hotkeys (plus Xbox LB + D-Pad Down)
+            int toggle_vk = mgr_.GetToggleHotkeyVk();
+            int auto_vk = mgr_.GetAutosaveHotkeyVk();
+            bool f2 = (GetAsyncKeyState(toggle_vk) & 0x8000) != 0;
+            bool f8 = (GetAsyncKeyState(auto_vk) & 0x8000) != 0;
             bool combo = false;
             if (pXInputGetState) {
                 for (DWORD i = 0; i < 4; ++i) {
@@ -207,7 +210,7 @@ private:
         hwnd_ = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_APPWINDOW,
             L"GTA6SaveMgrNativeOverlayV3",
-            L"GTA 6 Enhanced Save Manager v3.1.0",
+            L"GTA 6 Enhanced Save Manager v3.2.0",
             WS_POPUP,
             100, 100, 1160, 700,
             nullptr, nullptr, hInst_, this);
@@ -300,8 +303,11 @@ private:
         RECT topBar{1, 1, W - 1, 56};
         FillSolid(hdc, topBar, kSidebar);
         DrawTextUtf8(hdc, "GTA 6 ENHANCED SAVE MANAGER", {20, 8, 320, 32}, kText, f_title_);
-        DrawTextUtf8(hdc, "v3.1.0 Native ASI  |  VODKA v0.8.1+  |  Press F2 or LB+Down anytime",
-                     {20, 32, 430, 50}, kMuted, f_small_);
+        std::string toggle_hk = mgr_.GetToggleHotkey();
+        std::string auto_hk = mgr_.GetAutosaveHotkey();
+        std::string subtitle = std::string("v") + savemgr::kAppVersion + " Native ASI  |  " +
+                               mgr_.RunnerName() + "  |  Press " + toggle_hk + " or LB+Down anytime";
+        DrawTextUtf8(hdc, subtitle, {20, 32, 470, 50}, kMuted, f_small_);
 
         auto st = mgr_.GetSettings();
         int bx = W - 18;
@@ -312,9 +318,9 @@ private:
             bx -= 8;
         };
 
-        place_top_btn(82, "hide", "Hide (F2)", "Close this in-game overlay and return to GTA 6.", kSurfaceHi, kText);
+        place_top_btn(88, "hide", "Hide (" + toggle_hk + ")", "Close this in-game overlay and return to GTA 6.", kSurfaceHi, kText);
         place_top_btn(108, "open_arch", "Archives Dir", "Open your verified save archives folder in Windows Explorer.", kSurface, kText);
-        place_top_btn(98, "open_saves", "Saves Dir", "Open your live GTA 6 VODKA save folder in Windows Explorer.", kSurface, kText);
+        place_top_btn(98, "open_saves", "Saves Dir", "Open your live GTA 6 save folder in Windows Explorer.", kSurface, kText);
         place_top_btn(130, "toggle_auto", st.autosave_enabled ? "Autosave: ON" : "Autosave: OFF",
                       "Toggle 100% silent background timed autosaving (zero pause menu, works in combat).",
                       st.autosave_enabled ? RGB(20, 83, 45) : kSurface,
@@ -338,7 +344,8 @@ private:
             {Tab::Autosave,   "tab_auto", "Silent Autosave", "Configure background & VISE native _REQUEST_AUTO_SAVE intervals."},
             {Tab::Health,     "tab_hlth", "Library Health",  "Verify all SHA-256 checksums, clean duplicates, and refresh metadata."},
             {Tab::RestoreBin, "tab_bin",  "Restore Bin",     "Recover soft-deleted saves (last 20 / 30-day retention)."},
-            {Tab::About,      "tab_abt",  "About v3.1.0",    "Version details, hotkeys, and native ASI architecture info."},
+            {Tab::Settings,   "tab_cfg",  "Settings",        "Configure save root, runner/VISE directory, and hotkeys."},
+            {Tab::About,      "tab_abt",  "About v3.2.0",    "Version details, hotkeys, and multi-runner ASI info."},
         };
         int ny = 74;
         for (const auto& n : navs) {
@@ -366,7 +373,7 @@ private:
                          {24, liveBox.top + 70, 178, liveBox.top + 88},
                          ls.is_archived ? kMuted : kAmber, f_small_);
         } else {
-            DrawTextUtf8(hdc, "Waiting for VODKA saves...", {24, liveBox.top + 36, 178, liveBox.top + 56}, kMuted, f_small_);
+            DrawTextUtf8(hdc, "Waiting for live saves...", {24, liveBox.top + 36, 178, liveBox.top + 56}, kMuted, f_small_);
         }
         DrawTextUtf8(hdc, mgr_.IsViseInstalled() ? "VISE Native: ACTIVE" : "Mode: Silent Archiver",
                      {24, liveBox.top + 90, 178, liveBox.top + 106},
@@ -379,6 +386,7 @@ private:
         else if (tab_ == Tab::Autosave) PaintAutosave(hdc, content);
         else if (tab_ == Tab::Health) PaintHealth(hdc, content);
         else if (tab_ == Tab::RestoreBin) PaintRestoreBin(hdc, content);
+        else if (tab_ == Tab::Settings) PaintSettings(hdc, content);
         else PaintAbout(hdc, content);
 
         // ---- Bottom Status & Tooltip Bar ----
@@ -386,7 +394,7 @@ private:
         FillSolid(hdc, bot, kSidebar);
         std::string footer = !active_tooltip_.empty() ? ("Tip: " + active_tooltip_)
                              : (!status_banner_.empty() ? status_banner_
-                                : "Hover any button for help  |  F2 / LB+Down: Toggle Menu  |  F8: Toggle Silent Autosave");
+                                : ("Hover any button for help  |  " + toggle_hk + " / LB+Down: Toggle Menu  |  " + auto_hk + ": Toggle Silent Autosave"));
         DrawTextUtf8(hdc, footer, {14, bot.top + 4, W - 14, bot.bottom - 2},
                      !active_tooltip_.empty() ? kAccent : kMuted, f_small_);
 
@@ -617,7 +625,7 @@ private:
         y += 28;
         DrawTextUtf8(hdc, mgr_.IsViseInstalled()
                               ? "Backend: VISE Native Luau (_REQUEST_AUTO_SAVE 0x84760FFBBA83E5AF) — true engine silent saves!"
-                              : "Backend: Zero-Dependency Silent Background Archiver (install VISE in VODKA for direct engine saves).",
+                              : "Backend: Zero-Dependency Silent Background Archiver (install VISE in your runner for direct engine saves).",
                      {x, y, card.right - 20, y + 22}, kMuted, f_small_);
     }
 
@@ -665,24 +673,119 @@ private:
         }
     }
 
+    static std::string BrowseForFolder(HWND owner, const wchar_t* title) {
+        HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        bool did_init = SUCCEEDED(hr);
+        BROWSEINFOW bi{};
+        bi.hwndOwner = owner;
+        bi.lpszTitle = title;
+        bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_USENEWUI;
+        std::string result;
+        if (PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi)) {
+            wchar_t path[MAX_PATH * 2] = {};
+            if (SHGetPathFromIDListW(pidl, path)) {
+                result = savemgr::Utf8FromWide(path);
+            }
+            CoTaskMemFree(pidl);
+        }
+        if (did_init) CoUninitialize();
+        return result;
+    }
+
+    void PaintSettings(HDC hdc, RECT area) {
+        DrawTextUtf8(hdc, "PATHS, RUNNER & HOTKEY CONFIGURATION", {area.left, area.top, area.right, area.top + 26}, kText, f_title_);
+        DrawTextUtf8(hdc, "Works automatically with VODKA, LarpMoreBetter (LARP), or any custom runner. Overrides persist in library.json & GTA6SaveManager.ini.",
+                     {area.left, area.top + 26, area.right, area.top + 44}, kMuted, f_small_);
+
+        auto st = mgr_.GetSettings();
+        int y = area.top + 56;
+        int w = area.right - area.left;
+
+        // Card 1: Paths
+        RECT card1{area.left, y, area.right, y + 196};
+        DrawRoundBox(hdc, card1, kSurface, kBorder, 10);
+        int x = card1.left + 18, cw = w - 36, cy = card1.top + 14;
+
+        DrawTextUtf8(hdc, "LIVE SAVE ROOT  [" + mgr_.SaveRootSource() + "]", {x, cy, x + cw, cy + 18}, kAccent, f_small_);
+        cy += 20;
+        DrawTextUtf8(hdc, mgr_.SaveRoot().empty() ? "(Not detected — click Browse to pick your saves folder)" : mgr_.SaveRoot().string(),
+                     {x, cy, x + cw, cy + 20}, kText, f_bold_);
+        cy += 26;
+        AddBtn(hdc, {x, cy, x + 190, cy + 30}, "cfg_pick_saves", "Browse Save Root...",
+               "Manually choose the folder containing your GTA 6 SARC* / 0009000000000001 saves.", kSurfaceHi, kText);
+        AddBtn(hdc, {x + 200, cy, x + 360, cy + 30}, "cfg_reset_saves", "Auto-Detect Saves",
+               "Clear custom save root override and auto-detect from env vars, runner dir, VODKA, or LARP.", kBg, kMuted);
+        cy += 42;
+
+        DrawTextUtf8(hdc, "RUNNER / VISE DIRECTORY  [" + mgr_.RunnerName() + (mgr_.IsViseInstalled() ? " | VISE Ready" : " | Archiver Mode") + "]",
+                     {x, cy, x + cw, cy + 18}, kAccent, f_small_);
+        cy += 20;
+        DrawTextUtf8(hdc, mgr_.RunnerDir().empty() ? "(Not detected — click Browse to pick your runner or bin\\ folder)" : mgr_.RunnerDir().string(),
+                     {x, cy, x + cw, cy + 20}, kText, f_bold_);
+        cy += 26;
+        AddBtn(hdc, {x, cy, x + 190, cy + 30}, "cfg_pick_runner", "Browse Runner Dir...",
+               "Choose your runner folder (e.g. LarpMoreBetter\\bin or VODKA) for VISE scripts deployment.", kSurfaceHi, kText);
+        AddBtn(hdc, {x + 200, cy, x + 360, cy + 30}, "cfg_reset_runner", "Auto-Detect Runner",
+               "Clear custom runner override and auto-detect from the running host executable.", kBg, kMuted);
+        AddBtn(hdc, {x + 370, cy, x + 530, cy + 30}, "cfg_open_ini", "Open Config Dir",
+               "Open the folder containing GTA6SaveManager.ini for manual text editing.", kBg, kText);
+
+        y = card1.bottom + 14;
+
+        // Card 2: Hotkeys
+        RECT card2{area.left, y, area.right, y + 132};
+        DrawRoundBox(hdc, card2, kSurface, kBorder, 10);
+        int hy = card2.top + 14;
+        DrawTextUtf8(hdc, "IN-GAME HOTKEYS (Tip: change Toggle from F2 if your runner uses F2 for cursor lock)",
+                     {x, hy, x + cw, hy + 18}, kAccent, f_small_);
+        hy += 24;
+        DrawTextUtf8(hdc, "Toggle Menu Key:", {x, hy, x + 130, hy + 28}, kText, f_bold_);
+        const char* toggle_opts[] = {"F2", "F4", "F5", "F6", "F7", "F11", "Insert", "Home", "End"};
+        int tx = x + 136;
+        for (const char* k : toggle_opts) {
+            bool act = (savemgr::ToUpperAscii(st.toggle_hotkey) == savemgr::ToUpperAscii(k));
+            AddBtn(hdc, {tx, hy, tx + 62, hy + 28}, std::string("hk_t_") + k, k,
+                   std::string("Set menu toggle hotkey to ") + k + ".",
+                   act ? RGB(15, 76, 108) : kBg, act ? kAccent : kText, act ? kAccent : kBorder);
+            tx += 68;
+        }
+        hy += 38;
+        DrawTextUtf8(hdc, "Autosave Key:", {x, hy, x + 130, hy + 28}, kText, f_bold_);
+        const char* auto_opts[] = {"F8", "F6", "F7", "F11", "Pause", "ScrollLock"};
+        int ax = x + 136;
+        for (const char* k : auto_opts) {
+            bool act = (savemgr::ToUpperAscii(st.autosave_hotkey) == savemgr::ToUpperAscii(k));
+            int bw = (std::string(k).size() > 6) ? 84 : 62;
+            AddBtn(hdc, {ax, hy, ax + bw, hy + 28}, std::string("hk_a_") + k, k,
+                   std::string("Set silent autosave toggle hotkey to ") + k + ".",
+                   act ? RGB(15, 76, 108) : kBg, act ? kAccent : kText, act ? kAccent : kBorder);
+            ax += bw + 6;
+        }
+
+        y = card2.bottom + 12;
+        DrawTextUtf8(hdc, "INI Config File: " + mgr_.IniConfigPath().string() + "   |   VISE Scripts: " +
+                              (mgr_.ScriptsDir().empty() ? "(none)" : mgr_.ScriptsDir().string()),
+                     {area.left + 4, y, area.right - 4, y + 22}, kMuted, f_small_);
+    }
+
     void PaintAbout(HDC hdc, RECT area) {
-        DrawTextUtf8(hdc, "GTA 6 ENHANCED SAVE MANAGER v3.1.0 (NATIVE ASI)", {area.left, area.top, area.right, area.top + 28}, kText, f_title_);
-        DrawRoundBox(hdc, {area.left, area.top + 40, area.right, area.top + 280}, kSurface, kBorder, 10);
+        DrawTextUtf8(hdc, "GTA 6 ENHANCED SAVE MANAGER v3.2.0 (NATIVE ASI)", {area.left, area.top, area.right, area.top + 28}, kText, f_title_);
+        DrawRoundBox(hdc, {area.left, area.top + 40, area.right, area.top + 310}, kSurface, kBorder, 10);
         int x = area.left + 20, y = area.top + 56, w = area.right - area.left - 40;
-        const char* lines[] = {
-            "Single-File Native C++20 VODKA v0.8.1+ Mod (.ASI) — Zero Python, Zero External Folders",
+        std::string hotkeys_line = "Hotkeys: " + mgr_.GetToggleHotkey() + " or Xbox (LB + D-Pad Down) toggles menu  |  " +
+                                   mgr_.GetAutosaveHotkey() + " toggles Silent Autosave";
+        std::string lines[] = {
+            "Single-File Native C++20 Multi-Runner Mod (.ASI) — VODKA / LarpMoreBetter / LARP / Custom",
             "Author / License: Observe-1 — 100% Open Source (MIT License)",
             "Repository: https://github.com/Observe-1/gta6-auto-n-save-manager",
-            "Live Save Root: " ,
-            "Archive Storage: ",
-            "Hotkeys: F2 or Xbox (LB + D-Pad Down) toggles menu  |  F8 toggles Silent Autosave",
-            "Safety: Read-only ASAV/JSAV decoding, SHA-256 verification, atomic swaps, zero VODKA root files."
+            "Detected Runner: " + mgr_.RunnerName() + (mgr_.IsViseInstalled() ? " (VISE Native Ready)" : " (Silent Archiver)"),
+            "Live Save Root: " + mgr_.SaveRoot().string() + " [" + mgr_.SaveRootSource() + "]",
+            "Archive Storage: " + mgr_.ArchivesDir().string(),
+            hotkeys_line,
+            "Safety: Read-only ASAV/JSAV decoding, SHA-256 verification, atomic swaps, INI + JSON config."
         };
-        for (int i = 0; i < 7; ++i) {
-            std::string s = lines[i];
-            if (i == 3) s += mgr_.SaveRoot().string();
-            if (i == 4) s += mgr_.ArchivesDir().string();
-            DrawTextUtf8(hdc, s, {x, y, x + w, y + 22}, i == 0 ? kAccent : kText, i == 0 ? f_bold_ : f_body_);
+        for (int i = 0; i < 8; ++i) {
+            DrawTextUtf8(hdc, lines[i], {x, y, x + w, y + 22}, i == 0 ? kAccent : kText, i == 0 ? f_bold_ : f_body_);
             y += 28;
         }
     }
@@ -696,7 +799,40 @@ private:
         else if (id == "tab_auto") { tab_ = Tab::Autosave; }
         else if (id == "tab_hlth") { tab_ = Tab::Health; RefreshData(); }
         else if (id == "tab_bin") { tab_ = Tab::RestoreBin; RefreshData(); }
+        else if (id == "tab_cfg") { tab_ = Tab::Settings; }
         else if (id == "tab_abt") { tab_ = Tab::About; }
+        else if (id == "cfg_pick_saves") {
+            std::string picked = BrowseForFolder(hwnd_, L"Select your GTA 6 saves folder (containing SARC* or 0009000000000001)");
+            if (!picked.empty()) {
+                mgr_.SetCustomSaveRoot(picked);
+                status_banner_ = "Save root set to: " + picked;
+                RefreshData();
+            }
+        } else if (id == "cfg_reset_saves") {
+            mgr_.SetCustomSaveRoot("");
+            status_banner_ = "Save root reset to auto-detect (" + mgr_.SaveRootSource() + ").";
+            RefreshData();
+        } else if (id == "cfg_pick_runner") {
+            std::string picked = BrowseForFolder(hwnd_, L"Select your runner / VISE folder (e.g. LarpMoreBetter\\bin or VODKA)");
+            if (!picked.empty()) {
+                mgr_.SetCustomRunnerDir(picked);
+                status_banner_ = "Runner dir set to: " + picked;
+            }
+        } else if (id == "cfg_reset_runner") {
+            mgr_.SetCustomRunnerDir("");
+            status_banner_ = "Runner dir reset to auto-detect (" + mgr_.RunnerName() + ").";
+        } else if (id == "cfg_open_ini") {
+            mgr_.WriteIniConfig();
+            savemgr::SaveManager::OpenInExplorer(mgr_.IniConfigPath().parent_path());
+        } else if (id.rfind("hk_t_", 0) == 0) {
+            std::string k = id.substr(5);
+            mgr_.SetHotkeys(k, "");
+            status_banner_ = "Menu toggle hotkey changed to " + k + " (saved to GTA6SaveManager.ini).";
+        } else if (id.rfind("hk_a_", 0) == 0) {
+            std::string k = id.substr(5);
+            mgr_.SetHotkeys("", k);
+            status_banner_ = "Silent autosave hotkey changed to " + k + " (saved to GTA6SaveManager.ini).";
+        }
         else if (id.rfind("flt_", 0) == 0) { filter_ = id.substr(4); scroll_offset_ = 0; }
         else if (id.rfind("sel_", 0) == 0) { selected_id_ = id.substr(4); }
         else if (id == "sync_now") {
