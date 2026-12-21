@@ -170,7 +170,7 @@ struct SaveRecord {
     std::string id;
     int slot_number = 0;
     std::string display_name;
-    std::string category = "Manual";  // Manual | Mission Backup | Autosave
+    std::string category = "Manual";  // Manual | GTA Autosave | Mod Autosave | Mission Backup
     std::string original_slot_dir;    // e.g. SARC0000~...
     std::string original_version_dir; // e.g. v7
     std::string live_profile_rel;     // relative path under save_root to SARC parent
@@ -195,6 +195,42 @@ struct SaveRecord {
         return buf;
     }
 };
+
+enum class SaveOrigin { Manual, GtaAutosave, ModAutosave, PreSwap };
+
+inline bool IsAutosaveCategory(const std::string& cat) {
+    return cat == "Autosave" || cat == "GTA Autosave" || cat == "Mod Autosave";
+}
+
+inline SaveOrigin ClassifySaveOrigin(const SaveRecord& r) {
+    if (r.category == "Mod Autosave") return SaveOrigin::ModAutosave;
+    if (r.category == "GTA Autosave") return SaveOrigin::GtaAutosave;
+    if (r.category == "Mission Backup") return SaveOrigin::PreSwap;
+    if (r.category == "Autosave") {
+        // Backwards-compatible classification for archives created before v4.0 origin split
+        for (const auto& t : r.tags) {
+            if (t == "Mod Autosave") return SaveOrigin::ModAutosave;
+        }
+        if (r.notes.find("Silent Timed Autosave") != std::string::npos ||
+            r.notes.find("Silent Autosave (Mod)") != std::string::npos) {
+            return SaveOrigin::ModAutosave;
+        }
+        return SaveOrigin::GtaAutosave;
+    }
+    if (r.info.is_autosave && r.notes.find("Manual Snapshot") == std::string::npos) {
+        return SaveOrigin::GtaAutosave;
+    }
+    return SaveOrigin::Manual;
+}
+
+inline std::string SaveOriginLabel(SaveOrigin o) {
+    switch (o) {
+        case SaveOrigin::ModAutosave: return "Mod Autosave";
+        case SaveOrigin::GtaAutosave: return "GTA Autosave";
+        case SaveOrigin::PreSwap:     return "Pre-Swap Backup";
+        default:                      return "Manual";
+    }
+}
 
 struct LiveSlotSummary {
     std::string sarc_name;
@@ -601,13 +637,34 @@ public:
         for (const auto& ls : live) {
             // Only auto-archive Story Saves (skip profile/settings unless explicitly snapped)
             if (ls.info.save_type_label != "Story Save" && !ls.info.has_completion) continue;
-            std::string cat = !force_category.empty() ? force_category
-                              : (ls.info.is_autosave ? "Autosave" : "Manual");
-            if (ArchiveSlotInternal(ls, cat, custom_note, custom_tag, false)) {
+            std::string cat = force_category;
+            std::string note = custom_note;
+            std::string tag = custom_tag;
+            if (cat.empty()) {
+                if (ls.info.is_autosave) {
+                    if (ConsumeModAutosavePending()) {
+                        cat = "Mod Autosave";
+                        if (note.empty()) note = "Silent Autosave (Mod)";
+                        if (tag.empty()) tag = "Mod Autosave";
+                    } else {
+                        cat = "GTA Autosave";
+                        if (note.empty()) note = "GTA 6 Built-in Autosave";
+                        if (tag.empty()) tag = "GTA Autosave";
+                    }
+                } else {
+                    cat = "Manual";
+                }
+            }
+            if (ArchiveSlotInternal(ls, cat, note, tag, false)) {
                 ++archived_count;
             }
         }
         return archived_count;
+    }
+
+    void MarkModAutosavePending(int window_seconds = 25) {
+        std::lock_guard<std::mutex> lk(mtx_);
+        mod_autosave_pending_until_ = std::chrono::steady_clock::now() + std::chrono::seconds(window_seconds);
     }
 
     std::vector<SaveRecord> ListRecords(bool include_deleted = false) const {
@@ -938,13 +995,14 @@ public:
             {
                 std::lock_guard<std::mutex> lk(mtx_);
                 ++settings_.vise_nonce;
+                mod_autosave_pending_until_ = std::chrono::steady_clock::now() + std::chrono::seconds(25);
                 autosave_status_ = "Triggered VISE Silent Save (" + NowIsoUtc().substr(11) + ")";
                 pending_toast_ = "Silent Autosave triggered via VISE (_REQUEST_AUTO_SAVE)";
                 SaveLibraryLocked();
             }
             WriteViseConfig();
         } else {
-            int n = SyncLiveSaves(true, "Silent Timed Autosave", "Autosave", "Autosave");
+            int n = SyncLiveSaves(true, "Silent Timed Autosave", "Mod Autosave", "Mod Autosave");
             std::lock_guard<std::mutex> lk(mtx_);
             autosave_status_ = n > 0 ? ("Saved silently at " + NowIsoUtc().substr(11))
                                      : ("No new save data at " + NowIsoUtc().substr(11));
@@ -1034,10 +1092,30 @@ private:
     AppSettings settings_;
     std::vector<SaveRecord> records_;
     int autosave_elapsed_sec_ = 0;
+    std::chrono::steady_clock::time_point mod_autosave_pending_until_{};
     std::string autosave_status_ = "Disabled";
     std::string pending_toast_;
     std::atomic<bool> running_{false};
     std::thread bg_thread_;
+
+    bool ConsumeModAutosavePending() {
+        std::lock_guard<std::mutex> lk(mtx_);
+        auto now = std::chrono::steady_clock::now();
+        if (mod_autosave_pending_until_ != std::chrono::steady_clock::time_point{} &&
+            now <= mod_autosave_pending_until_) {
+            mod_autosave_pending_until_ = {};
+            return true;
+        }
+        // Also catch cases where VISE Luau's own interval timer fires a few seconds ahead of C++
+        if (settings_.autosave_enabled && vise_installed_) {
+            int target = settings_.autosave_interval_min * 60;
+            if (autosave_elapsed_sec_ >= std::max(1, target - 8)) {
+                autosave_elapsed_sec_ = 0;
+                return true;
+            }
+        }
+        return false;
+    }
 
     static bool HasViseLuauInDir(const fs::path& dir) {
         std::error_code ec;
@@ -1418,7 +1496,7 @@ private:
         }
 
         records_.push_back(rec);
-        if (category == "Autosave") EvictRotatingAutosavesLocked();
+        if (IsAutosaveCategory(category)) EvictRotatingAutosavesLocked();
         EnforceMaxTotalSavesLocked();
         SaveLibraryLocked();
         if (out_id) *out_id = rec_id;
@@ -1447,7 +1525,7 @@ private:
         std::vector<size_t> auto_idxs;
         for (size_t i = 0; i < records_.size(); ++i) {
             const auto& r = records_[i];
-            if (!r.is_deleted && r.category == "Autosave" && !r.is_favorite && !r.is_locked) {
+            if (!r.is_deleted && IsAutosaveCategory(r.category) && !r.is_favorite && !r.is_locked) {
                 auto_idxs.push_back(i);
             }
         }

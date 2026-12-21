@@ -273,6 +273,86 @@ int main() {
         std::printf("[PASS] Retention caps (Autosave + Max Total + Empty Trash) & thumbnail cleanup tests!\n");
     }
 
+    // 8. Test SaveOrigin classification (GTA Autosave vs Mod Autosave vs Manual vs Pre-Swap + legacy migration)
+    {
+        savemgr::SaveRecord r_mod;
+        r_mod.category = "Mod Autosave";
+        assert(savemgr::ClassifySaveOrigin(r_mod) == savemgr::SaveOrigin::ModAutosave);
+
+        savemgr::SaveRecord r_gta;
+        r_gta.category = "GTA Autosave";
+        assert(savemgr::ClassifySaveOrigin(r_gta) == savemgr::SaveOrigin::GtaAutosave);
+
+        savemgr::SaveRecord r_legacy_mod;
+        r_legacy_mod.category = "Autosave";
+        r_legacy_mod.notes = "Silent Timed Autosave";
+        assert(savemgr::ClassifySaveOrigin(r_legacy_mod) == savemgr::SaveOrigin::ModAutosave);
+
+        savemgr::SaveRecord r_legacy_gta;
+        r_legacy_gta.category = "Autosave";
+        assert(savemgr::ClassifySaveOrigin(r_legacy_gta) == savemgr::SaveOrigin::GtaAutosave);
+
+        savemgr::SaveRecord r_man;
+        r_man.category = "Manual";
+        assert(savemgr::ClassifySaveOrigin(r_man) == savemgr::SaveOrigin::Manual);
+
+        savemgr::SaveRecord r_pre;
+        r_pre.category = "Mission Backup";
+        assert(savemgr::ClassifySaveOrigin(r_pre) == savemgr::SaveOrigin::PreSwap);
+
+        // Verify pending Mod Autosave window routes incoming autosave slot to "Mod Autosave"
+        // and non-pending autosave slot to "GTA Autosave", while rotating cap evicts both!
+        fs::path auto_mock_root = tmp / "mock_auto_saves";
+        fs::path auto_sarc = auto_mock_root / "0009000000000001" / "profile" / "SARC000F~auto" / "v1";
+        fs::create_directories(auto_sarc, ec);
+        {
+            std::vector<uint8_t> hdr(0x200, 0);
+            std::memcpy(hdr.data(), "ASAV", 4);
+            uint32_t ver = 2, stype = 1, hsz = 0x170, slot_idx = 15, auto_flags = 0x00010000u;
+            std::memcpy(hdr.data() + 0x04, &ver, 4);
+            std::memcpy(hdr.data() + 0x08, &stype, 4);
+            std::memcpy(hdr.data() + 0x14, &hsz, 4);
+            std::memcpy(hdr.data() + 0x150, &auto_flags, 4);
+            std::memcpy(hdr.data() + 0x15C, &slot_idx, 4);
+            std::ofstream f(auto_sarc / "0", std::ios::binary);
+            f.write((const char*)hdr.data(), (std::streamsize)hdr.size());
+        }
+
+        // Case A: Mod Autosave pending window active -> classified as Mod Autosave
+        {
+            savemgr::SaveManager orig_mgr(tmp / "orig_mgr_data_a");
+            auto os = orig_mgr.GetSettings();
+            os.custom_save_root = auto_mock_root.string();
+            orig_mgr.UpdateSettings(os);
+
+            orig_mgr.MarkModAutosavePending(30);
+            assert(orig_mgr.SyncLiveSaves(false) == 1);
+            auto olist = orig_mgr.ListRecords(false);
+            assert(olist.size() == 1);
+            assert(savemgr::ClassifySaveOrigin(olist[0]) == savemgr::SaveOrigin::ModAutosave);
+
+            assert(orig_mgr.SyncLiveSaves(true, "GTA 6 Built-in Autosave", "GTA Autosave", "GTA Autosave") == 1);
+            assert(orig_mgr.SyncLiveSaves(true, "Manual Save", "", "Manual") == 1);
+            assert(orig_mgr.SetAutosavePoolCap(1) == 1);  // evicts oldest autosave (Mod or GTA), never touches Manual!
+            auto after_cap = orig_mgr.ListRecords(false);
+            assert(after_cap.size() == 2);
+        }
+
+        // Case B: No Mod Autosave pending -> built-in game autosave classified as GTA Autosave
+        {
+            savemgr::SaveManager orig_mgr_b(tmp / "orig_mgr_data_b");
+            auto os = orig_mgr_b.GetSettings();
+            os.custom_save_root = auto_mock_root.string();
+            orig_mgr_b.UpdateSettings(os);
+
+            assert(orig_mgr_b.SyncLiveSaves(false) == 1);
+            auto olist = orig_mgr_b.ListRecords(false);
+            assert(olist.size() == 1);
+            assert(savemgr::ClassifySaveOrigin(olist[0]) == savemgr::SaveOrigin::GtaAutosave);
+        }
+        std::printf("[PASS] SaveOrigin classification (GTA Auto / Mod Auto / Manual) & rotating cap tests!\n");
+    }
+
     fs::remove_all(tmp, ec);
     std::printf("ALL_NATIVE_ASI_TESTS_PASSED\n");
     return 0;

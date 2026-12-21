@@ -42,6 +42,39 @@ constexpr COLORREF T_ACCENT    = RGB(56, 189, 248);
 constexpr COLORREF T_GREEN     = RGB(74, 222, 128);
 constexpr COLORREF T_AMBER     = RGB(251, 191, 36);
 constexpr COLORREF T_RED       = RGB(248, 113, 113);
+constexpr COLORREF T_VIOLET    = RGB(216, 180, 254);
+
+struct OriginBadge {
+    const char* short_label;
+    const char* long_label;
+    const char* meta_label;
+    Gdiplus::Color fill;
+    Gdiplus::Color fill_solid;
+    Gdiplus::Color border;
+    Gdiplus::Color dot;
+    COLORREF text;
+};
+
+inline OriginBadge GetOriginBadge(savemgr::SaveOrigin o) {
+    switch (o) {
+        case savemgr::SaveOrigin::ModAutosave:
+            return {"MOD AUTO", "MOD AUTOSAVE", "Mod Autosave (Silent Background)",
+                    Gdiplus::Color(46, 34, 197, 94), Gdiplus::Color(215, 16, 46, 28),
+                    Gdiplus::Color(165, 34, 197, 94), C_GREEN(), T_GREEN};
+        case savemgr::SaveOrigin::GtaAutosave:
+            return {"GTA AUTO", "GTA AUTOSAVE", "GTA 6 Built-in Autosave",
+                    Gdiplus::Color(48, 245, 158, 11), Gdiplus::Color(215, 48, 34, 10),
+                    Gdiplus::Color(165, 245, 158, 11), C_AMBER(), T_AMBER};
+        case savemgr::SaveOrigin::PreSwap:
+            return {"PRE-SWAP", "PRE-SWAP BACKUP", "Automatic Pre-Swap Backup",
+                    Gdiplus::Color(48, 168, 85, 247), Gdiplus::Color(215, 38, 22, 54),
+                    Gdiplus::Color(165, 168, 85, 247), Gdiplus::Color(255, 192, 132, 252), T_VIOLET};
+        default:
+            return {"MANUAL", "MANUAL SAVE", "Manual Save / Snapshot",
+                    Gdiplus::Color(42, 56, 189, 248), Gdiplus::Color(215, 14, 36, 52),
+                    Gdiplus::Color(155, 56, 189, 248), C_ACCENT(), T_ACCENT};
+    }
+}
 
 enum class Tab { Saves = 0, Autosave, History, Settings };
 
@@ -204,7 +237,7 @@ private:
     HWND toast_hwnd_ = nullptr;
     bool visible_ = false;
     Tab tab_ = Tab::Saves;
-    std::string filter_ = "All";  // All | Favorites | Manual | Autosave
+    std::string filter_ = "All";  // All | Favorites | Manual | GtaAuto | ModAuto
     bool show_metadata_ = false;
     bool history_show_deleted_ = false;
 
@@ -231,6 +264,7 @@ private:
     HFONT f_bold_  = nullptr;
     HFONT f_body_  = nullptr;
     HFONT f_small_ = nullptr;
+    HFONT f_badge_ = nullptr;
     HFONT f_stat_  = nullptr;
 
     void LoadAppIconBitmap() {
@@ -250,6 +284,7 @@ private:
         f_bold_  = CreateFontW(-13, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
         f_body_  = CreateFontW(-13, 0, 0, 0, FW_NORMAL,   0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
         f_small_ = CreateFontW(-11, 0, 0, 0, FW_NORMAL,   0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+        f_badge_ = CreateFontW(-10, 0, 0, 0, FW_BOLD,     0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
     }
 
     void RegisterClasses() {
@@ -303,12 +338,28 @@ private:
     std::vector<savemgr::SaveRecord> FilteredRecords() const {
         std::vector<savemgr::SaveRecord> out;
         for (const auto& r : records_) {
+            auto orig = savemgr::ClassifySaveOrigin(r);
             if (filter_ == "Favorites" && !r.is_favorite) continue;
-            if (filter_ == "Manual" && r.category != "Manual" && r.category != "Mission Backup") continue;
-            if (filter_ == "Autosave" && r.category != "Autosave") continue;
+            if (filter_ == "Manual" && orig != savemgr::SaveOrigin::Manual && orig != savemgr::SaveOrigin::PreSwap) continue;
+            if (filter_ == "GtaAuto" && orig != savemgr::SaveOrigin::GtaAutosave) continue;
+            if (filter_ == "ModAuto" && orig != savemgr::SaveOrigin::ModAutosave) continue;
             out.push_back(r);
         }
         return out;
+    }
+
+    void DrawOriginTag(Gdiplus::Graphics& g, HDC hdc, RECT rc, savemgr::SaveOrigin orig,
+                       bool long_label = false, bool solid_bg = false) {
+        auto b = GetOriginBadge(orig);
+        float radius = (float)(rc.bottom - rc.top) * 0.5f;
+        mission_art::FillRoundedRect(g, rc, radius, solid_bg ? b.fill_solid : b.fill, b.border, 1.0f);
+        float dot_sz = 6.0f;
+        float dot_y = (float)rc.top + ((float)(rc.bottom - rc.top) - dot_sz) * 0.5f;
+        Gdiplus::SolidBrush dotBr(b.dot);
+        g.FillEllipse(&dotBr, (float)rc.left + 7.0f, dot_y, dot_sz, dot_sz);
+        RECT txtRc{rc.left + 16, rc.top, rc.right - 5, rc.bottom};
+        DrawTextUtf8(hdc, long_label ? b.long_label : b.short_label, txtRc, b.text, f_badge_,
+                     DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
 
     void DrawTextUtf8(HDC hdc, const std::string& text, RECT rc, COLORREF col, HFONT font,
@@ -488,24 +539,53 @@ private:
         RECT left{area.left, area.top, area.left + leftW - 10, area.bottom};
         RECT right{area.left + leftW + 6, area.top, area.right, area.bottom};
 
-        // Filter Pills Row
-        struct Flt { const char* id; const char* lbl; };
-        Flt flts[] = {{"All", "All"}, {"Favorites", "★ Favorites"}, {"Manual", "Manual"}, {"Autosave", "Autosaves"}};
+        // Filter Pills Row (All | ★ Fav | Manual | GTA Auto | Mod Auto | ↻)
+        struct Flt {
+            const char* id;
+            const char* lbl;
+            const char* tip;
+            int w;
+            bool has_dot;
+            Gdiplus::Color dot_col;
+            Gdiplus::Color act_bg;
+            Gdiplus::Color act_bdr;
+            COLORREF act_fg;
+        };
+        Flt flts[] = {
+            {"All",       "All",      "Show all archived saves.", 42, false,
+             C_ACCENT(), C_ACCENT_BG(), Gdiplus::Color(130, 56, 189, 248), T_ACCENT},
+            {"Favorites", "★ Fav",    "Show only protected ★ Favorite saves.", 62, false,
+             C_AMBER(), Gdiplus::Color(44, 245, 158, 11), Gdiplus::Color(150, 245, 158, 11), T_AMBER},
+            {"Manual",    "Manual",   "Show only Manual saves & Pre-Swap backups.", 76, true,
+             C_ACCENT(), Gdiplus::Color(42, 56, 189, 248), Gdiplus::Color(150, 56, 189, 248), T_ACCENT},
+            {"GtaAuto",   "GTA Auto", "Show only GTA 6's built-in autosaves.", 88, true,
+             C_AMBER(), Gdiplus::Color(46, 245, 158, 11), Gdiplus::Color(155, 245, 158, 11), T_AMBER},
+            {"ModAuto",   "Mod Auto", "Show only silent autosaves created by Save Manager.", 90, true,
+             C_GREEN(), Gdiplus::Color(44, 34, 197, 94), Gdiplus::Color(155, 34, 197, 94), T_GREEN},
+        };
         int fx = left.left;
         for (const auto& f : flts) {
             bool act = (filter_ == f.id);
-            int bw = (std::string(f.id) == "Favorites") ? 96 : 78;
-            DrawPillBtn(g, hdc, {fx, left.top, fx + bw, left.top + 30},
-                        std::string("flt_") + f.id, f.lbl,
-                        std::string("Show ") + f.lbl + " saves.",
-                        act ? C_ACCENT_BG() : C_CARD(),
-                        act ? C_ACCENT_BG() : C_CARD_HOV(),
-                        act ? T_ACCENT : T_SECONDARY,
-                        act ? Gdiplus::Color(110, 56, 189, 248) : C_HAIRLINE(),
-                        15.0f, f_small_);
-            fx += bw + 6;
+            std::string bid = std::string("flt_") + f.id;
+            bool hov = (hovered_btn_ == bid);
+            RECT frc{fx, left.top, fx + f.w, left.top + 30};
+            mission_art::FillRoundedRect(g, frc, 15.0f,
+                                         act ? f.act_bg : (hov ? C_CARD_HOV() : C_CARD()),
+                                         act ? f.act_bdr : C_HAIRLINE(), 1.0f);
+            if (f.has_dot) {
+                Gdiplus::SolidBrush db(f.dot_col);
+                g.FillEllipse(&db, (float)frc.left + 9.0f, (float)frc.top + 11.5f, 7.0f, 7.0f);
+                DrawTextUtf8(hdc, f.lbl, {frc.left + 18, frc.top, frc.right - 5, frc.bottom},
+                             act ? f.act_fg : T_SECONDARY, act ? f_badge_ : f_small_,
+                             DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            } else {
+                DrawTextUtf8(hdc, f.lbl, frc, act ? f.act_fg : T_SECONDARY,
+                             act ? f_badge_ : f_small_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
+            buttons_.push_back({frc, bid, f.tip});
+            fx += f.w + 5;
         }
-        DrawPillBtn(g, hdc, {left.right - 34, left.top, left.right, left.top + 30},
+        DrawPillBtn(g, hdc, {left.right - 32, left.top, left.right, left.top + 30},
                     "sync_now", "↻", "Check live GTA 6 saves for new entries.",
                     C_CARD(), C_CARD_HOV(), T_SECONDARY, C_HAIRLINE(), 15.0f, f_head_);
 
@@ -558,15 +638,14 @@ private:
 
                 // Card text (clean, human-readable — zero SARC0000 / SHA hex noise!)
                 int tx = thumbRc.right + 12;
+                auto orig = savemgr::ClassifySaveOrigin(r);
                 std::string mtitle = (r.is_favorite ? "★ " : "") + r.display_name;
-                DrawTextUtf8(hdc, mtitle, {tx, card.top + 9, card.right - 66, card.top + 30},
+                DrawTextUtf8(hdc, mtitle, {tx, card.top + 9, card.right - 96, card.top + 30},
                              r.is_favorite ? T_AMBER : T_PRIMARY, f_head_);
 
-                // Right-aligned category chip
-                std::string chip = (r.category == "Autosave") ? "Auto" : (r.category == "Mission Backup" ? "Backup" : "Manual");
-                RECT chipRc{card.right - 60, card.top + 11, card.right - 10, card.top + 29};
-                mission_art::FillRoundedRect(g, chipRc, 9.0f, C_CARD_SUB());
-                DrawTextUtf8(hdc, chip, chipRc, T_MUTED, f_small_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                // Obvious color-coded origin badge (GTA AUTO / MOD AUTO / MANUAL / PRE-SWAP)
+                RECT chipRc{card.right - 92, card.top + 10, card.right - 8, card.top + 30};
+                DrawOriginTag(g, hdc, chipRc, orig, false, false);
 
                 // Line 2: Completion • Money • Playtime
                 char stats[128];
@@ -644,18 +723,26 @@ private:
         DrawTextUtf8(hdc, verified ? "✓ Verified" : "! Check", verRc,
                      verified ? T_GREEN : T_RED, f_small_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
+        // Top-left obvious Origin Tag (+ Protected pill if favorited)
+        auto recOrig = savemgr::ClassifySaveOrigin(rec);
+        auto recBadge = GetOriginBadge(recOrig);
+        int pillX = hero.left + 12;
+        int origW = (recOrig == savemgr::SaveOrigin::PreSwap) ? 132 : 118;
+        DrawOriginTag(g, hdc, {pillX, hero.top + 12, pillX + origW, hero.top + 36}, recOrig, true, true);
+        pillX += origW + 8;
+
         if (rec.is_favorite) {
-            RECT favPill{hero.left + 12, hero.top + 12, hero.left + 104, hero.top + 36};
-            mission_art::FillRoundedRect(g, favPill, 12.0f, Gdiplus::Color(200, 34, 26, 12),
-                                         Gdiplus::Color(150, 245, 158, 11));
-            DrawTextUtf8(hdc, "★ Protected", favPill, T_AMBER, f_small_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            RECT favPill{pillX, hero.top + 12, pillX + 96, hero.top + 36};
+            mission_art::FillRoundedRect(g, favPill, 12.0f, Gdiplus::Color(210, 38, 28, 12),
+                                         Gdiplus::Color(160, 245, 158, 11));
+            DrawTextUtf8(hdc, "★ Protected", favPill, T_AMBER, f_badge_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
 
         // Bottom-left Mission Name + Human Subtitle
         std::string regName = mission_art::ExtractRegionName(rec.info.in_game_location);
         DrawTextUtf8(hdc, rec.display_name, {hero.left + 16, hero.bottom - 62, hero.right - 140, hero.bottom - 30},
                      T_PRIMARY, f_hero_);
-        DrawTextUtf8(hdc, regName + "  •  " + rec.category + "  •  " + FriendlyDate(rec.archived_at),
+        DrawTextUtf8(hdc, regName + "  •  " + savemgr::SaveOriginLabel(recOrig) + "  •  " + FriendlyDate(rec.archived_at),
                      {hero.left + 16, hero.bottom - 28, hero.right - 140, hero.bottom - 10},
                      T_SECONDARY, f_small_);
 
@@ -802,6 +889,7 @@ private:
                 my += 23;
             };
 
+            meta_row("Save Type:", recBadge.meta_label, recBadge.text);
             meta_row("SHA-256 Integrity:", rec.checksum_status + "  (" + rec.sha256 + ")",
                      verified ? T_GREEN : T_RED);
             meta_row("Format & Slot:", rec.info.format_label + "  •  " + rec.original_slot_dir + " / " + rec.original_version_dir);
@@ -977,10 +1065,12 @@ private:
                 mission_art::DrawMissionArtClipped(g, img_cache_, tr, 6.0f, ArtForRecord(r),
                                                    r.info.in_game_location, r.info.in_game_clock, true);
 
-                DrawTextUtf8(hdc, r.display_name, {tr.right + 14, card.top + 9, card.left + 440, card.top + 31},
+                DrawTextUtf8(hdc, r.display_name, {tr.right + 14, card.top + 9, card.left + 355, card.top + 31},
                              T_PRIMARY, f_head_);
+                DrawOriginTag(g, hdc, {card.left + 362, card.top + 11, card.left + 446, card.top + 31},
+                              savemgr::ClassifySaveOrigin(r), false, false);
                 DrawTextUtf8(hdc, FriendlyDate(r.archived_at) + "  •  " + mission_art::ExtractRegionName(r.info.in_game_location),
-                             {tr.right + 14, card.top + 33, card.left + 440, card.top + 53}, T_MUTED, f_small_);
+                             {tr.right + 14, card.top + 33, card.left + 446, card.top + 53}, T_MUTED, f_small_);
 
                 char dline[160];
                 if (first) {
