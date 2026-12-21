@@ -1,24 +1,35 @@
+<p align="center">
+  <img src="docs/promo/promo-hero-banner.jpg" alt="GTA 6 Enhanced Save Manager v3.2.0" width="100%" />
+</p>
+
 # GTA 6 Enhanced Save Manager **v3.2.0**
 
-A lightweight, **single-file native C++20 `.asi` mod** (`~850 KB`) for **Grand Theft Auto VI on PC (VODKA v0.8.1+ / LarpMoreBetter / LARP / Custom Runners)** on Windows 11.
+A lightweight, **single-file native C++20 `.asi` mod** (`~922 KB`) for **Grand Theft Auto VI on PC (VODKA v0.8.1+ / LarpMoreBetter / LARP / Custom Runners)** on Windows 11.
 
 Breaks GTA 6's default 15-slot save limit with unlimited SHA-256-verified save slots, full read-only Save Info decoding, a **100% silent background timed autosaver** (zero pause-menu interruption — works while driving, moving, or in combat), and a built-in dark-mode in-game menu.
 
-- **Latest Release:** [Releases (v3.1.0)](https://github.com/Observe-1/gta6-auto-n-save-manager/releases/latest)
+- **Latest Release:** [Releases (v3.2.0)](https://github.com/Observe-1/gta6-auto-n-save-manager/releases/latest)
+- **LibertyCity:** [Download on LibertyCity](https://libertycity.net/files/file250717.html)
 - **License:** MIT ([LICENSE](LICENSE))
 - **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 
 ---
 
-## Screenshots
+## Feature Highlights & Quick Install
+
+| Feature Overview | Drop-In Single-File Install & Safety |
+| :---: | :---: |
+| ![Feature Showcase](docs/promo/promo-features-showcase.jpg) | ![Quick Install & Safety](docs/promo/promo-install-safety.jpg) |
+
+## In-Game Screenshots
 
 | In-Game Save Library & Decoded Save Info | 100% Silent Background Autosave (VISE) |
 | :---: | :---: |
 | ![In-Game Save Library & Decoded Save Info](docs/screenshots/saves-and-info.png) | ![Silent Background Autosave](docs/screenshots/silent-autosave.png) |
 
-| Side-by-Side Save Compare / Diff | About & Version History (`v3.1.0`) |
+| Side-by-Side Save Compare / Diff | About & Version History |
 | :---: | :---: |
-| ![Side-by-Side Save Compare / Diff](docs/screenshots/save-compare-diff.png) | ![About v3.1.0](docs/screenshots/about-v3.1.0.png) |
+| ![Side-by-Side Save Compare / Diff](docs/screenshots/save-compare-diff.png) | ![About](docs/screenshots/about-v3.1.0.png) |
 
 ---
 
@@ -30,7 +41,7 @@ Breaks GTA 6's default 15-slot save limit with unlimited SHA-256-verified save s
 
 1. Go to the [**Latest Release**](https://github.com/Observe-1/gta6-auto-n-save-manager/releases/latest) and download either:
    - **`GTA6SaveManager.asi`** directly, **or**
-   - **`GTA6-Enhanced-Save-Manager-v3.1.0.zip`** and extract `GTA6SaveManager.asi`.
+   - **`GTA6-Enhanced-Save-Manager-v3.2.0.zip`** and extract `GTA6SaveManager.asi`.
 2. Open **VODKA Launcher** and navigate to the **Mods** tab.
 3. Click **Open Mods Folder** (or add the file via the Mods panel) and drop **`GTA6SaveManager.asi`** inside the `mods` folder.
 4. Click **Refresh** in the VODKA Launcher **Mods** tab and toggle **`GTA6SaveManager.asi`** **ON**.
