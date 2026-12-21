@@ -239,6 +239,7 @@ private:
     Tab tab_ = Tab::Saves;
     std::string filter_ = "All";  // All | Favorites | Manual | GtaAuto | ModAuto
     bool show_metadata_ = false;
+    bool hero_prefer_official_art_ = false;
     bool history_show_deleted_ = false;
 
     std::vector<savemgr::SaveRecord> records_;
@@ -396,14 +397,18 @@ private:
         buttons_.push_back({rc, id, tip});
     }
 
-    mission_art::ResolvedArt ArtForRecord(const savemgr::SaveRecord& r) const {
+    mission_art::ResolvedArt ArtForRecord(const savemgr::SaveRecord& r, bool prefer_official = false) const {
+        std::string mtitle = r.info.chapter_or_mission.empty() ? r.display_name : r.info.chapter_or_mission;
+        // On-demand lazy extraction from local GTA 6 ttdb_ui.ttpf (cached to mission_art/official_<slug>.jpg)
+        mgr_.EnsureOfficialMissionArt(mtitle);
         return mission_art::ResolveArtwork(
             mgr_.ThumbnailsDir(),
             r.id,
             mgr_.MissionArtDir(),
-            r.info.chapter_or_mission.empty() ? r.display_name : r.info.chapter_or_mission,
+            mtitle,
             r.info.progress_flags_hex,
-            r.info.in_game_location);
+            r.info.in_game_location,
+            prefer_official);
     }
 
     void PaintMain(HDC screenDc) {
@@ -690,7 +695,7 @@ private:
 
         // 1. Mission Artwork Hero Banner (192px tall)
         RECT hero{right.left + 12, right.top + 12, right.right - 12, right.top + 204};
-        auto art = ArtForRecord(rec);
+        auto art = ArtForRecord(rec, hero_prefer_official_art_);
         mission_art::DrawMissionArtClipped(
             g, img_cache_, hero, 10.0f, art,
             rec.info.in_game_location,
@@ -715,13 +720,24 @@ private:
             g.Restore(gs);
         }
 
-        // Top-right quiet Verified badge (no raw SHA hex!)
+        // Top-right quiet Verified badge (+ optional Official Art / In-Game Cap switcher when both exist!)
         bool verified = (rec.checksum_status == "Verified");
         RECT verRc{hero.right - 92, hero.top + 12, hero.right - 12, hero.top + 36};
         mission_art::FillRoundedRect(g, verRc, 12.0f, Gdiplus::Color(190, 17, 22, 30),
                                      verified ? Gdiplus::Color(130, 34, 197, 94) : Gdiplus::Color(150, 239, 68, 68));
         DrawTextUtf8(hdc, verified ? "✓ Verified" : "! Check", verRc,
                      verified ? T_GREEN : T_RED, f_small_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+        if (art.has_live_capture && art.has_official_art) {
+            RECT swRc{verRc.left - 102, hero.top + 12, verRc.left - 8, hero.top + 36};
+            DrawPillBtn(g, hdc, swRc, "toggle_hero_art",
+                        art.showing_official ? "In-Game Cap" : "Official Art",
+                        art.showing_official
+                            ? "Switch hero preview back to your live captured in-game screenshot."
+                            : "Switch hero preview to GTA 6's official mission still from ttdb_ui.ttpf.",
+                        Gdiplus::Color(200, 17, 22, 30), Gdiplus::Color(230, 30, 42, 58),
+                        T_ACCENT, Gdiplus::Color(130, 56, 189, 248), 12.0f, f_badge_);
+        }
 
         // Top-left obvious Origin Tag (+ Protected pill if favorited)
         auto recOrig = savemgr::ClassifySaveOrigin(rec);
@@ -1150,52 +1166,66 @@ private:
         int w = area.right - area.left;
         int y = area.top;
 
-        // Card 1: Folders & Runner
-        RECT c1{area.left, y, area.right, y + 178};
+        // Card 1: Folders & Runner (Save Folder + Runner Folder + Game Folder for official ttdb_ui artwork)
+        RECT c1{area.left, y, area.right, y + 194};
         mission_art::FillRoundedRect(g, c1, 12.0f, C_CARD(), C_HAIRLINE());
-        int x = c1.left + 20, cw = w - 40, cy = c1.top + 16;
+        int x = c1.left + 20, cw = w - 40, cy = c1.top + 14;
 
         DrawTextUtf8(hdc, "Folders & Game Runner", {x, cy, x + 280, cy + 22}, T_PRIMARY, f_head_);
         DrawTextUtf8(hdc, "Detected: " + mgr_.RunnerName() + (mgr_.IsViseInstalled() ? " (VISE Active)" : ""),
                      {x + 280, cy, x + cw, cy + 22}, T_ACCENT, f_small_, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-        cy += 30;
+        cy += 28;
 
         // Save Root row
-        DrawTextUtf8(hdc, "Save Folder", {x, cy, x + 110, cy + 28}, T_MUTED, f_small_);
+        DrawTextUtf8(hdc, "Save Folder", {x, cy, x + 110, cy + 26}, T_MUTED, f_small_);
         DrawTextUtf8(hdc, mgr_.SaveRoot().empty() ? "Not detected" : mgr_.SaveRoot().string(),
-                     {x + 112, cy, x + cw - 246, cy + 28}, T_PRIMARY, f_small_);
-        DrawPillBtn(g, hdc, {x + cw - 238, cy, x + cw - 158, cy + 28}, "cfg_pick_saves", "Change",
+                     {x + 112, cy, x + cw - 246, cy + 26}, T_PRIMARY, f_small_);
+        DrawPillBtn(g, hdc, {x + cw - 238, cy, x + cw - 158, cy + 26}, "cfg_pick_saves", "Change",
                     "Pick a custom GTA 6 saves folder.", C_CARD_SUB(), C_CARD_HOV(), T_PRIMARY, C_HAIRLINE(), 7.0f, f_small_);
-        DrawPillBtn(g, hdc, {x + cw - 152, cy, x + cw - 82, cy + 28}, "cfg_reset_saves", "Auto",
+        DrawPillBtn(g, hdc, {x + cw - 152, cy, x + cw - 82, cy + 26}, "cfg_reset_saves", "Auto",
                     "Reset save folder to auto-detect.", C_CARD_SUB(), C_CARD_HOV(), T_MUTED, C_HAIRLINE(), 7.0f, f_small_);
-        DrawPillBtn(g, hdc, {x + cw - 76, cy, x + cw, cy + 28}, "open_saves", "Open",
+        DrawPillBtn(g, hdc, {x + cw - 76, cy, x + cw, cy + 26}, "open_saves", "Open",
                     "Open live GTA 6 saves folder in Explorer.", C_CARD_SUB(), C_CARD_HOV(), T_SECONDARY, C_HAIRLINE(), 7.0f, f_small_);
-        cy += 40;
+        cy += 34;
 
         // Runner Dir row
-        DrawTextUtf8(hdc, "Runner Folder", {x, cy, x + 110, cy + 28}, T_MUTED, f_small_);
+        DrawTextUtf8(hdc, "Runner Folder", {x, cy, x + 110, cy + 26}, T_MUTED, f_small_);
         DrawTextUtf8(hdc, mgr_.RunnerDir().empty() ? "Auto-detected" : mgr_.RunnerDir().string(),
-                     {x + 112, cy, x + cw - 246, cy + 28}, T_PRIMARY, f_small_);
-        DrawPillBtn(g, hdc, {x + cw - 238, cy, x + cw - 158, cy + 28}, "cfg_pick_runner", "Change",
+                     {x + 112, cy, x + cw - 246, cy + 26}, T_PRIMARY, f_small_);
+        DrawPillBtn(g, hdc, {x + cw - 238, cy, x + cw - 158, cy + 26}, "cfg_pick_runner", "Change",
                     "Pick your VODKA / LarpMoreBetter / VISE folder.", C_CARD_SUB(), C_CARD_HOV(), T_PRIMARY, C_HAIRLINE(), 7.0f, f_small_);
-        DrawPillBtn(g, hdc, {x + cw - 152, cy, x + cw - 82, cy + 28}, "cfg_reset_runner", "Auto",
+        DrawPillBtn(g, hdc, {x + cw - 152, cy, x + cw - 82, cy + 26}, "cfg_reset_runner", "Auto",
                     "Reset runner folder to auto-detect.", C_CARD_SUB(), C_CARD_HOV(), T_MUTED, C_HAIRLINE(), 7.0f, f_small_);
-        DrawPillBtn(g, hdc, {x + cw - 76, cy, x + cw, cy + 28}, "cfg_open_ini", "INI",
+        DrawPillBtn(g, hdc, {x + cw - 76, cy, x + cw, cy + 26}, "cfg_open_ini", "INI",
                     "Open folder containing GTA6SaveManager.ini.", C_CARD_SUB(), C_CARD_HOV(), T_SECONDARY, C_HAIRLINE(), 7.0f, f_small_);
-        cy += 42;
+        cy += 34;
 
-        DrawTextUtf8(hdc, "All overrides are saved automatically to GTA6SaveManager.ini and work across VODKA, LarpMoreBetter & custom runners.",
+        // GTA 6 Game Dir row (for direct read-only official mission artwork from ttdb_ui.ttpf)
+        fs::path ttdbP = mgr_.TtdbUiPath();
+        DrawTextUtf8(hdc, "GTA 6 Game Art", {x, cy, x + 110, cy + 26}, T_MUTED, f_small_);
+        DrawTextUtf8(hdc, ttdbP.empty() ? "Not found — click Change to point at your GTA 6 game folder" : ("✓ Official ttdb_ui.ttpf (" + ttdbP.parent_path().parent_path().parent_path().parent_path().string() + ")"),
+                     {x + 112, cy, x + cw - 246, cy + 26}, ttdbP.empty() ? T_AMBER : T_GREEN, f_small_);
+        DrawPillBtn(g, hdc, {x + cw - 238, cy, x + cw - 158, cy + 26}, "cfg_pick_game", "Change",
+                    "Pick your GTA 6 install folder (reads official mission artwork from data/ttdb/ui/ttdb_ui.ttpf).",
+                    C_CARD_SUB(), C_CARD_HOV(), T_PRIMARY, C_HAIRLINE(), 7.0f, f_small_);
+        DrawPillBtn(g, hdc, {x + cw - 152, cy, x + cw - 82, cy + 26}, "cfg_reset_game", "Auto",
+                    "Auto-detect GTA 6 install folder for official mission artwork.", C_CARD_SUB(), C_CARD_HOV(), T_MUTED, C_HAIRLINE(), 7.0f, f_small_);
+        DrawPillBtn(g, hdc, {x + cw - 76, cy, x + cw, cy + 26}, "open_art", "Cache",
+                    "Open cached official & custom mission artwork folder.", C_CARD_SUB(), C_CARD_HOV(), T_ACCENT, C_HAIRLINE(), 7.0f, f_small_);
+        cy += 36;
+
+        DrawTextUtf8(hdc, "Official mission art is read directly from your local ttdb_ui.ttpf (zero game assets bundled) and cached in mission_art.",
                      {x, cy, x + cw, cy + 20}, T_MUTED, f_small_);
 
         // Card 2: Hotkeys
-        y = c1.bottom + 14;
-        RECT c2{area.left, y, area.right, y + 132};
+        y = c1.bottom + 12;
+        RECT c2{area.left, y, area.right, y + 124};
         mission_art::FillRoundedRect(g, c2, 12.0f, C_CARD(), C_HAIRLINE());
-        int hy = c2.top + 16;
+        int hy = c2.top + 14;
         DrawTextUtf8(hdc, "Hotkeys", {x, hy, x + 220, hy + 22}, T_PRIMARY, f_head_);
         DrawTextUtf8(hdc, "Tip: Switch from F2 if your runner uses F2 for cursor lock",
                      {x + 220, hy, x + cw, hy + 22}, T_MUTED, f_small_, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-        hy += 32;
+        hy += 30;
 
         DrawTextUtf8(hdc, "Open Menu", {x, hy, x + 110, hy + 28}, T_SECONDARY, f_small_);
         const char* toggle_opts[] = {"F2", "F4", "F5", "F6", "F7", "F11", "Insert", "Home", "End"};
@@ -1226,8 +1256,8 @@ private:
         }
 
         // Card 3: Storage Retention, Maintenance & Artwork
-        y = c2.bottom + 14;
-        RECT c3{area.left, y, area.right, y + 198};
+        y = c2.bottom + 12;
+        RECT c3{area.left, y, area.right, y + 190};
         mission_art::FillRoundedRect(g, c3, 12.0f, C_CARD(), C_HAIRLINE());
         int my = c3.top + 14;
         uint64_t usage = savemgr::DirSizeBytes(mgr_.ArchivesDir()) + savemgr::DirSizeBytes(mgr_.ThumbnailsDir());
@@ -1309,6 +1339,23 @@ private:
         else if (id == "hist_tl") { history_show_deleted_ = false; }
         else if (id == "hist_bin") { history_show_deleted_ = true; RefreshData(); }
         else if (id == "toggle_meta") { show_metadata_ = !show_metadata_; }
+        else if (id == "toggle_hero_art") { hero_prefer_official_art_ = !hero_prefer_official_art_; }
+        else if (id == "cfg_pick_game") {
+            std::string picked = BrowseForFolder(hwnd_, L"Select your GTA 6 install folder (containing game\\data\\ttdb\\ui\\ttdb_ui.ttpf)");
+            if (!picked.empty()) {
+                mgr_.SetCustomGameDir(picked);
+                img_cache_.Clear();
+                status_banner_ = mgr_.HasOfficialArtStore()
+                                     ? "Official GTA 6 mission artwork enabled (ttdb_ui.ttpf found!)."
+                                     : "ttdb_ui.ttpf not found in that folder.";
+            }
+        } else if (id == "cfg_reset_game") {
+            mgr_.SetCustomGameDir("");
+            img_cache_.Clear();
+            status_banner_ = mgr_.HasOfficialArtStore()
+                                 ? "Auto-detected official GTA 6 mission artwork (ttdb_ui.ttpf)."
+                                 : "GTA 6 game folder not auto-detected.";
+        }
         else if (id == "cfg_pick_saves") {
             std::string picked = BrowseForFolder(hwnd_, L"Select your GTA 6 saves folder");
             if (!picked.empty()) {

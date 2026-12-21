@@ -66,14 +66,18 @@ inline int ParseClockHour(const std::string& clock_or_status) {
     return 14;
 }
 
-// 3-Tier Mission Artwork Resolver:
-//   1. Per-save captured thumbnail (`<archive_dir>/thumb.jpg` or `thumb.png`)
-//   2. Mission-matched image in `<mission_art_dir>/` by progress ID (`0x184C8E00.jpg`),
-//      mission slug (`down_to_earth.jpg`), or region slug (`leonida_keys.jpg`)
-//   3. Empty path -> caller renders bespoke GDI+ Leonida region & time-of-day art backdrop
+// 4-Tier Mission Artwork Resolver:
+//   1. Per-save captured thumbnail (`<thumbnails_dir>/<record_id>.jpg`)
+//   2. Custom user-assigned mission artwork (`<mission_art_dir>/<progress_id|slug>.*`)
+//   3. Official GTA 6 mission artwork auto-extracted on demand from `ttdb_ui.ttpf`
+//      (`<mission_art_dir>/official_<slug>.jpg`)
+//   4. Curated GDI+ Leonida region & time-of-day art backdrop
 struct ResolvedArt {
     fs::path path;
     std::string source_label = "Leonida Region Backdrop";
+    bool has_live_capture = false;
+    bool has_official_art = false;
+    bool showing_official = false;
 };
 
 inline ResolvedArt ResolveArtwork(
@@ -82,11 +86,14 @@ inline ResolvedArt ResolveArtwork(
     const fs::path& mission_art_dir,
     const std::string& mission_title,
     const std::string& progress_flags_hex,
-    const std::string& in_game_location) {
+    const std::string& in_game_location,
+    bool prefer_official_art = false) {
     std::error_code ec;
     const char* exts[] = {".jpg", ".jpeg", ".png", ".webp", ".bmp"};
+    std::string mslug = Slugify(mission_title);
 
-    // Tier 1: Per-save live captured thumbnail (<thumbnails_dir>/<record_id>.jpg)
+    // Check availability of Live Capture & Official Mission Art independently
+    fs::path live_path;
     if (!thumbnails_dir.empty() && !record_id.empty()) {
         for (const char* ext : exts) {
             fs::path p = thumbnails_dir / (record_id + ext);
@@ -94,13 +101,32 @@ inline ResolvedArt ResolveArtwork(
                 auto fsz = fs::file_size(p, ec);
                 // Ignore legacy flat pause-menu captures (< 8 KB JPEGs)
                 if (!ec && (std::string(ext) != ".jpg" || fsz >= 8192 || fsz < 64)) {
-                    return {p, "Captured In-Game Frame"};
+                    live_path = p;
+                    break;
                 }
             }
         }
     }
 
-    // Tier 2: Mission-matched artwork folder
+    fs::path official_path;
+    if (!mission_art_dir.empty() && !mslug.empty()) {
+        fs::path p = mission_art_dir / ("official_" + mslug + ".jpg");
+        if (fs::is_regular_file(p, ec) && fs::file_size(p, ec) >= 8192) {
+            official_path = p;
+        }
+    }
+
+    bool has_live = !live_path.empty();
+    bool has_off = !official_path.empty();
+
+    if (prefer_official_art && has_off) {
+        return {official_path, "Official GTA 6 Mission Art", has_live, has_off, true};
+    }
+    if (has_live) {
+        return {live_path, "Captured In-Game Frame", has_live, has_off, false};
+    }
+
+    // Tier 2: Custom user-assigned mission artwork
     if (!mission_art_dir.empty() && fs::is_directory(mission_art_dir, ec)) {
         std::vector<std::pair<std::string, std::string>> candidates;
         if (!progress_flags_hex.empty() && progress_flags_hex != "0x00000000") {
@@ -109,13 +135,8 @@ inline ResolvedArt ResolveArtwork(
             for (auto& c : lower_pf) c = (char)std::tolower((unsigned char)c);
             candidates.push_back({lower_pf, "Mission Art (ID)"});
         }
-        std::string mslug = Slugify(mission_title);
         if (!mslug.empty()) {
-            candidates.push_back({mslug, "Mission Art"});
-        }
-        std::string rslug = Slugify(ExtractRegionName(in_game_location));
-        if (!rslug.empty()) {
-            candidates.push_back({rslug, "Region Art"});
+            candidates.push_back({mslug, "Custom Mission Art"});
         }
         for (const auto& [stem, label] : candidates) {
             for (const char* ext : exts) {
@@ -123,14 +144,35 @@ inline ResolvedArt ResolveArtwork(
                 if (fs::is_regular_file(p, ec)) {
                     auto fsz = fs::file_size(p, ec);
                     if (!ec && (std::string(ext) != ".jpg" || fsz >= 8192 || fsz < 64)) {
-                        return {p, label};
+                        return {p, label, has_live, has_off, false};
                     }
                 }
             }
         }
     }
 
-    return {fs::path(), "Leonida Region Backdrop"};
+    // Tier 3: Official GTA 6 Mission Artwork extracted from local ttdb_ui.ttpf
+    if (has_off) {
+        return {official_path, "Official GTA 6 Mission Art", has_live, has_off, true};
+    }
+
+    // Optional Region Art override in mission_art/
+    if (!mission_art_dir.empty() && fs::is_directory(mission_art_dir, ec)) {
+        std::string rslug = Slugify(ExtractRegionName(in_game_location));
+        if (!rslug.empty()) {
+            for (const char* ext : exts) {
+                fs::path p = mission_art_dir / (rslug + ext);
+                if (fs::is_regular_file(p, ec)) {
+                    auto fsz = fs::file_size(p, ec);
+                    if (!ec && (std::string(ext) != ".jpg" || fsz >= 8192 || fsz < 64)) {
+                        return {p, "Region Art", has_live, has_off, false};
+                    }
+                }
+            }
+        }
+    }
+
+    return {fs::path(), "Leonida Region Backdrop", has_live, has_off, false};
 }
 
 inline bool GetJpegEncoderClsid(CLSID* out_clsid) {

@@ -21,6 +21,7 @@
 #include "asav_parser.h"
 #include "json_mini.h"
 #include "mission_art.h"
+#include "ttdb_extractor.h"
 
 namespace fs = std::filesystem;
 
@@ -254,6 +255,7 @@ struct AppSettings {
     std::string custom_save_root;
     std::string custom_runner_dir;
     std::string custom_scripts_dir;
+    std::string custom_game_dir;
     std::string toggle_hotkey = "F2";
     std::string autosave_hotkey = "F8";
     std::string last_pre_swap_backup_id;
@@ -265,6 +267,7 @@ struct IniOverrides {
     std::string save_root;
     std::string runner_dir;
     std::string scripts_dir;
+    std::string game_dir;
     std::string data_dir;
     std::string toggle_hotkey;
     std::string autosave_hotkey;
@@ -321,6 +324,7 @@ public:
             " | save_root=" + SaveRoot().string() + " (" + save_root_source_ + ")" +
             " | runner_dir=" + RunnerDir().string() +
             " | scripts_dir=" + ScriptsDir().string() +
+            " | ttdb_ui=" + TtdbUiPath().string() +
             " | vise=" + (vise_installed_ ? "yes" : "no") +
             " | hotkeys=" + GetToggleHotkey() + "/" + GetAutosaveHotkey());
     }
@@ -337,6 +341,22 @@ public:
     fs::path ArchivesDir() const { return archives_dir_; }
     fs::path ThumbnailsDir() const { return thumbnails_dir_; }
     fs::path MissionArtDir() const { return mission_art_dir_; }
+    fs::path TtdbUiPath() const { return ttdb_extractor_.TtpfPath(); }
+    bool HasOfficialArtStore() const { return ttdb_extractor_.IsAvailable(); }
+    fs::path EnsureOfficialMissionArt(const std::string& mission_title) {
+        return ttdb_extractor_.EnsureMissionArtwork(mission_title, mission_art_dir_);
+    }
+    void SetCustomGameDir(const std::string& path_str) {
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            settings_.custom_game_dir = StripQuotes(path_str);
+            SaveLibraryLocked();
+        }
+        DetectEnvironment();
+        WriteIniConfig();
+        Log("Updated custom_game_dir=" + (path_str.empty() ? "(auto)" : path_str) +
+            " -> ttdb_ui=" + TtdbUiPath().string());
+    }
     void SetOverlayHwnd(HWND h) { overlay_hwnd_.store(h); }
     fs::path SaveRoot() const {
         std::lock_guard<std::mutex> lk(mtx_);
@@ -438,6 +458,7 @@ public:
           << "save_root = " << s.custom_save_root << "\n"
           << "runner_dir = " << s.custom_runner_dir << "\n"
           << "scripts_dir = " << s.custom_scripts_dir << "\n"
+          << "game_dir = " << s.custom_game_dir << "\n"
           << "data_dir = " << ini_.data_dir << "\n\n"
           << "[hotkeys]\n"
           << "toggle = " << (s.toggle_hotkey.empty() ? "F2" : s.toggle_hotkey) << "\n"
@@ -1086,6 +1107,7 @@ private:
     std::string save_root_source_ = "Not Found";
     bool vise_installed_ = false;
     IniOverrides ini_;
+    ttdb::TtdbExtractor ttdb_extractor_;
 
     mutable std::mutex mtx_;
     std::mutex log_mtx_;
@@ -1188,6 +1210,7 @@ private:
                 if (key == "SAVE_ROOT" && !val.empty()) ini_.save_root = val;
                 else if (key == "RUNNER_DIR" && !val.empty()) ini_.runner_dir = val;
                 else if (key == "SCRIPTS_DIR" && !val.empty()) ini_.scripts_dir = val;
+                else if (key == "GAME_DIR" && !val.empty()) ini_.game_dir = val;
                 else if (key == "DATA_DIR" && !val.empty()) ini_.data_dir = val;
             } else if (section == "HOTKEYS") {
                 if (key == "TOGGLE" && !val.empty()) ini_.toggle_hotkey = val;
@@ -1224,6 +1247,9 @@ private:
         if (settings_.custom_scripts_dir.empty() && !ini_.scripts_dir.empty()) {
             settings_.custom_scripts_dir = ini_.scripts_dir;
         }
+        if (settings_.custom_game_dir.empty() && !ini_.game_dir.empty()) {
+            settings_.custom_game_dir = ini_.game_dir;
+        }
         if (!ini_.toggle_hotkey.empty()) settings_.toggle_hotkey = ini_.toggle_hotkey;
         if (!ini_.autosave_hotkey.empty()) settings_.autosave_hotkey = ini_.autosave_hotkey;
     }
@@ -1233,11 +1259,12 @@ private:
         std::string local = ExpandEnvUtf8(L"%LOCALAPPDATA%");
         std::string roaming = ExpandEnvUtf8(L"%APPDATA%");
 
-        std::string custom_runner, custom_scripts;
+        std::string custom_runner, custom_scripts, custom_game;
         {
             std::lock_guard<std::mutex> lk(mtx_);
             custom_runner = settings_.custom_runner_dir;
             custom_scripts = settings_.custom_scripts_dir;
+            custom_game = settings_.custom_game_dir;
         }
 
         // --- 1. Detect runner directory (for VISE scripts/plugins) ---
@@ -1340,6 +1367,8 @@ private:
             vise_installed_ = vise_ok;
             runner_name_ = InferRunnerName(detected_runner.empty() ? host_dir_ : detected_runner);
         }
+        ttdb_extractor_.Configure(custom_game.empty() ? fs::path() : fs::path(custom_game),
+                                  detected_runner.empty() ? host_dir_ : detected_runner);
     }
 
     void DeployViseLuauScript() {
@@ -1620,6 +1649,7 @@ private:
         st.obj["custom_save_root"] = V::String(settings_.custom_save_root);
         st.obj["custom_runner_dir"] = V::String(settings_.custom_runner_dir);
         st.obj["custom_scripts_dir"] = V::String(settings_.custom_scripts_dir);
+        st.obj["custom_game_dir"] = V::String(settings_.custom_game_dir);
         st.obj["toggle_hotkey"] = V::String(settings_.toggle_hotkey);
         st.obj["autosave_hotkey"] = V::String(settings_.autosave_hotkey);
         st.obj["last_pre_swap_backup_id"] = V::String(settings_.last_pre_swap_backup_id);
@@ -1712,6 +1742,7 @@ private:
             if (auto* v = st->get("custom_save_root")) settings_.custom_save_root = v->as_string();
             if (auto* v = st->get("custom_runner_dir")) settings_.custom_runner_dir = v->as_string();
             if (auto* v = st->get("custom_scripts_dir")) settings_.custom_scripts_dir = v->as_string();
+            if (auto* v = st->get("custom_game_dir")) settings_.custom_game_dir = v->as_string();
             if (auto* v = st->get("toggle_hotkey")) {
                 std::string hk = v->as_string();
                 if (!hk.empty()) settings_.toggle_hotkey = hk;

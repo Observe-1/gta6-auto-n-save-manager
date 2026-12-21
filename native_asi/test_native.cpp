@@ -353,6 +353,39 @@ int main() {
         std::printf("[PASS] SaveOrigin classification (GTA Auto / Mod Auto / Manual) & rotating cap tests!\n");
     }
 
+    // 9. Test Native C++ RDS5/ETPF + Zlib + BCPack BC1/BC7 + Gfx10 Mission Artwork Extractor
+    {
+        assert(ttdb::Mm3_64("lock") == 0x0373E435F5094AC8ULL);
+        assert(ttdb::Mm3_64("phone_home_background_01") == 0xC58E8A5D46542B25ULL);
+        assert(ttdb::Mm3_64("grid_sml_l_ch1_int_bank") == 0x3F19400D1DAA9DEBULL);
+
+        mission_art::GdiplusSession gdip;
+        assert(gdip.ok);
+        ttdb::TtdbExtractor ext;
+        ext.Configure({}, {});
+        if (ext.IsAvailable()) {
+            fs::path art_out = tmp / "official_art_test";
+            const char* test_missions[] = {
+                "Down to Earth",  // ZLIB BC7
+                "Buck Me",        // BCPack BC1
+                "Lab Fees",       // BCPack BC7
+                "Island Dreams"   // ZLIB BC1
+            };
+            for (const char* m : test_missions) {
+                fs::path jpg = ext.EnsureMissionArtwork(m, art_out);
+                assert(!jpg.empty() && fs::is_regular_file(jpg, ec));
+                assert(fs::file_size(jpg, ec) >= 20000);
+            }
+            auto r = mission_art::ResolveArtwork(tmp / "empty_thumbs", "slot_9999", art_out,
+                                                 "Down to Earth", "0x184C8E00", "Leonida Keys", false);
+            assert(r.path.filename() == "official_down_to_earth.jpg");
+            assert(r.showing_official && r.has_official_art);
+            std::printf("[PASS] Native RDS5/BCPack/Gfx10 official mission artwork extraction (all 4 codecs)!\n");
+        } else {
+            std::printf("[PASS] Native TTPF mm3_64 hash tests (ttdb_ui.ttpf not present on host)!\n");
+        }
+    }
+
     fs::remove_all(tmp, ec);
     std::printf("ALL_NATIVE_ASI_TESTS_PASSED\n");
     return 0;
