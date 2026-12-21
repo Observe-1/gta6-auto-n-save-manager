@@ -91,7 +91,11 @@ inline ResolvedArt ResolveArtwork(
         for (const char* ext : exts) {
             fs::path p = thumbnails_dir / (record_id + ext);
             if (fs::is_regular_file(p, ec)) {
-                return {p, "Captured In-Game Frame"};
+                auto fsz = fs::file_size(p, ec);
+                // Ignore legacy flat pause-menu captures (< 8 KB JPEGs)
+                if (!ec && (std::string(ext) != ".jpg" || fsz >= 8192 || fsz < 64)) {
+                    return {p, "Captured In-Game Frame"};
+                }
             }
         }
     }
@@ -117,7 +121,10 @@ inline ResolvedArt ResolveArtwork(
             for (const char* ext : exts) {
                 fs::path p = mission_art_dir / (stem + ext);
                 if (fs::is_regular_file(p, ec)) {
-                    return {p, label};
+                    auto fsz = fs::file_size(p, ec);
+                    if (!ec && (std::string(ext) != ".jpg" || fsz >= 8192 || fsz < 64)) {
+                        return {p, label};
+                    }
                 }
             }
         }
@@ -181,15 +188,35 @@ inline bool CaptureGameThumbnail(HWND overlay_hwnd, const fs::path& dst_jpg,
         if (gdip.ok && GetJpegEncoderClsid(&jpg_clsid)) {
             std::unique_ptr<Gdiplus::Bitmap> full(Gdiplus::Bitmap::FromHBITMAP(raw_bmp, nullptr));
             if (full && full->GetLastStatus() == Gdiplus::Ok) {
-                // Quick sanity check: skip completely solid-black frames (e.g., loading screens)
-                Gdiplus::Color c1, c2, c3;
-                full->GetPixel(sw / 4, sh / 4, &c1);
-                full->GetPixel(sw / 2, sh / 2, &c2);
-                full->GetPixel((sw * 3) / 4, (sh * 3) / 4, &c3);
-                int luma = (int)c1.GetR() + c1.GetG() + c1.GetB() +
-                           c2.GetR() + c2.GetG() + c2.GetB() +
-                           c3.GetR() + c3.GetG() + c3.GetB();
-                if (luma > 24) {
+                // Sample an 8x6 grid across the frame to reject loading screens & GTA 6's flat purple Pause Menu
+                double sum_r = 0.0, sum_g = 0.0, sum_b = 0.0;
+                double sum_sq = 0.0;
+                int purple_hits = 0;
+                int samples = 0;
+                for (int gy = 1; gy <= 6; ++gy) {
+                    int py = (sh * gy) / 7;
+                    for (int gx = 1; gx <= 8; ++gx) {
+                        int px = (sw * gx) / 9;
+                        Gdiplus::Color c;
+                        full->GetPixel(px, py, &c);
+                        double r = c.GetR(), gv = c.GetG(), b = c.GetB();
+                        double lum = 0.299 * r + 0.587 * gv + 0.114 * b;
+                        sum_r += r; sum_g += gv; sum_b += b;
+                        sum_sq += lum * lum;
+                        // GTA 6 Pause Menu lavender/purple wash detection
+                        if (r >= 110.0 && r <= 215.0 && b >= 125.0 && b <= 220.0 &&
+                            gv >= 65.0 && gv <= 160.0 && (b - gv) >= 18.0 && (r - gv) >= 12.0) {
+                            ++purple_hits;
+                        }
+                        ++samples;
+                    }
+                }
+                double avg_luma = (0.299 * sum_r + 0.587 * sum_g + 0.114 * sum_b) / std::max(1, samples);
+                double variance = (sum_sq / std::max(1, samples)) - (avg_luma * avg_luma);
+                bool is_pause_purple = (purple_hits * 100 / std::max(1, samples)) >= 45;
+                bool is_rich_gameplay = (avg_luma > 20.0 && variance > 350.0 && !is_pause_purple);
+
+                if (is_rich_gameplay) {
                     const int tw = 480, th = 270;
                     Gdiplus::Bitmap scaled(tw, th, PixelFormat24bppRGB);
                     Gdiplus::Graphics g(&scaled);
@@ -208,10 +235,11 @@ inline bool CaptureGameThumbnail(HWND overlay_hwnd, const fs::path& dst_jpg,
                     std::error_code ec;
                     fs::create_directories(dst_jpg.parent_path(), ec);
                     if (scaled.Save(dst_jpg.wstring().c_str(), &jpg_clsid, &eps) == Gdiplus::Ok) {
-                        saved = true;
-                        if (!mission_cache_jpg.empty() && !fs::exists(mission_cache_jpg, ec)) {
-                            fs::create_directories(mission_cache_jpg.parent_path(), ec);
-                            fs::copy_file(dst_jpg, mission_cache_jpg, fs::copy_options::skip_existing, ec);
+                        // Guard against low-entropy menu frames (< 10 KB)
+                        if (fs::file_size(dst_jpg, ec) >= 10240) {
+                            saved = true;
+                        } else {
+                            fs::remove(dst_jpg, ec);
                         }
                     }
                 }
@@ -321,30 +349,71 @@ inline void PaintProceduralMissionArt(Gdiplus::Graphics& g, RECT rc,
     pgb.SetSurroundColors(&trans, &cnt);
     g.FillPath(&pgb, &glowPath);
 
-    // Subtle horizon skyline / coastal hills silhouette
-    Gdiplus::SolidBrush sil(Gdiplus::Color(115, 10, 12, 18));
+    // Subtle horizon skyline / coastal hills + palm silhouette
+    Gdiplus::SolidBrush sil(Gdiplus::Color(155, 10, 14, 22));
     float baseY = rf.Y + rf.Height;
-    float horY = rf.Y + rf.Height * (small_thumb ? 0.68f : 0.64f);
+    float horY = rf.Y + rf.Height * (small_thumb ? 0.66f : 0.62f);
+
+    // Subtle ocean water shimmer bands for coastal regions
+    if (region == "Leonida Keys" || region == "Vice City") {
+        Gdiplus::LinearGradientBrush water(
+            Gdiplus::PointF(rf.X, horY),
+            Gdiplus::PointF(rf.X, baseY),
+            Gdiplus::Color(90, glow_col.GetR(), glow_col.GetG(), glow_col.GetB()),
+            Gdiplus::Color(190, 12, 16, 24));
+        g.FillRectangle(&water, rf.X, horY, rf.Width, baseY - horY);
+        Gdiplus::Pen shimPen(Gdiplus::Color(55, 255, 255, 255), small_thumb ? 1.0f : 1.5f);
+        for (int s = 1; s <= 4; ++s) {
+            float sy = horY + (baseY - horY) * (0.18f * s);
+            float sw_line = rf.Width * (0.28f - 0.04f * s);
+            g.DrawLine(&shimPen, gx - sw_line * 0.5f, sy, gx + sw_line * 0.5f, sy);
+        }
+    }
+
     if (region == "Vice City") {
-        // Clean minimal skyline blocks
         float bw = rf.Width / 14.0f;
-        const float hs[] = {0.14f, 0.24f, 0.18f, 0.34f, 0.22f, 0.40f, 0.28f, 0.16f, 0.30f, 0.20f, 0.14f, 0.26f, 0.18f, 0.12f};
+        const float hs[] = {0.14f, 0.24f, 0.18f, 0.36f, 0.22f, 0.44f, 0.30f, 0.16f, 0.32f, 0.20f, 0.14f, 0.28f, 0.18f, 0.12f};
         for (int i = 0; i < 14; ++i) {
             float bh = rf.Height * hs[i];
             g.FillRectangle(&sil, rf.X + i * bw, baseY - bh, bw - 2.0f, bh);
         }
     } else {
-        // Smooth coastal wave / key silhouette
         Gdiplus::GraphicsPath hill;
         hill.AddLine(rf.X, baseY, rf.X, horY + 10.0f);
         hill.AddBezier(
             rf.X, horY + 10.0f,
-            rf.X + rf.Width * 0.28f, horY - 14.0f,
-            rf.X + rf.Width * 0.64f, horY + 18.0f,
+            rf.X + rf.Width * 0.28f, horY - 12.0f,
+            rf.X + rf.Width * 0.64f, horY + 14.0f,
             rf.X + rf.Width, horY - 6.0f);
         hill.AddLine(rf.X + rf.Width, horY - 6.0f, rf.X + rf.Width, baseY);
         hill.CloseFigure();
         g.FillPath(&sil, &hill);
+    }
+
+    // Stylized palm tree silhouette on right for Leonida Keys / Vice City / Central Leonida
+    if (!small_thumb || region == "Leonida Keys" || region == "Vice City") {
+        float px = rf.X + rf.Width * 0.84f;
+        float py_top = rf.Y + rf.Height * 0.28f;
+        Gdiplus::Pen trunkPen(Gdiplus::Color(185, 9, 12, 18), small_thumb ? 2.2f : 5.0f);
+        trunkPen.SetStartCap(Gdiplus::LineCapRound);
+        trunkPen.SetEndCap(Gdiplus::LineCapRound);
+        g.DrawBezier(&trunkPen,
+                     px + rf.Width * 0.04f, baseY,
+                     px + rf.Width * 0.02f, horY,
+                     px - rf.Width * 0.01f, py_top + rf.Height * 0.18f,
+                     px, py_top);
+        Gdiplus::Pen frondPen(Gdiplus::Color(175, 9, 12, 18), small_thumb ? 1.5f : 3.2f);
+        frondPen.SetEndCap(Gdiplus::LineCapRound);
+        float fl = rf.Height * (small_thumb ? 0.24f : 0.22f);
+        const float dx[] = {-1.0f, -0.75f, -0.35f, 0.35f, 0.80f, 1.05f};
+        const float dy[] = { 0.18f, -0.25f, -0.45f, -0.42f, -0.18f, 0.24f};
+        for (int f = 0; f < 6; ++f) {
+            g.DrawBezier(&frondPen,
+                         px, py_top,
+                         px + dx[f] * fl * 0.55f, py_top + dy[f] * fl * 0.55f - fl * 0.18f,
+                         px + dx[f] * fl * 0.85f, py_top + dy[f] * fl * 0.85f,
+                         px + dx[f] * fl, py_top + dy[f] * fl + fl * 0.22f);
+        }
     }
 }
 

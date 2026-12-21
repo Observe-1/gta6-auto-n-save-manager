@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <commctrl.h>
+#include <commdlg.h>
 #include <shlobj.h>
 #include <xinput.h>
 
@@ -316,7 +317,7 @@ private:
         SetBkMode(hdc, TRANSPARENT);
         SelectObject(hdc, font);
         std::wstring ws = savemgr::WideFromUtf8(text);
-        DrawTextW(hdc, ws.c_str(), (int)ws.size(), &rc, fmt);
+        DrawTextW(hdc, ws.c_str(), (int)ws.size(), &rc, fmt | DT_NOPREFIX);
     }
 
     void DrawPillBtn(Gdiplus::Graphics& g, HDC hdc, RECT rc, const std::string& id,
@@ -815,11 +816,14 @@ private:
 
             // Quick utility buttons below metadata panel
             int by = mbox.bottom + 10;
-            DrawPillBtn(g, hdc, {rx, by, rx + 150, by + 32}, "open_arch", "Open Archive Folder",
+            DrawPillBtn(g, hdc, {rx, by, rx + 144, by + 32}, "open_arch", "Archive Folder",
                         "Open the verified archive storage folder in Windows Explorer.",
                         C_CARD_SUB(), C_CARD_HOV(), T_SECONDARY, C_HAIRLINE(), 8.0f, f_small_);
-            DrawPillBtn(g, hdc, {rx + 158, by, rx + 324, by + 32}, "open_art", "Open Mission Art Folder",
-                        "Drop custom <mission_name>.jpg or <progress_id>.jpg images here to customize thumbnails.",
+            DrawPillBtn(g, hdc, {rx + 152, by, rx + 306, by + 32}, "pick_mission_art", "Set Mission Art...",
+                        "Assign a custom JPG/PNG image to all saves for \"" + rec.display_name + "\".",
+                        C_CARD_SUB(), C_CARD_HOV(), T_ACCENT, C_HAIRLINE(), 8.0f, f_small_);
+            DrawPillBtn(g, hdc, {rx + 314, by, rx + 468, by + 32}, "open_art", "Mission Art Folder",
+                        "Open mission_art folder to manage custom mission images.",
                         C_CARD_SUB(), C_CARD_HOV(), T_SECONDARY, C_HAIRLINE(), 8.0f, f_small_);
         }
     }
@@ -1020,6 +1024,20 @@ private:
     }
 
     // ==================== TAB 4: SETTINGS ====================
+    static std::string BrowseForImage(HWND owner) {
+        wchar_t path[MAX_PATH * 2] = {};
+        OPENFILENAMEW ofn{};
+        ofn.lStructSize = sizeof(ofn);
+        ofn.hwndOwner = owner;
+        ofn.lpstrFilter = L"Images (*.jpg;*.jpeg;*.png;*.bmp)\0*.jpg;*.jpeg;*.png;*.bmp\0All Files (*.*)\0*.*\0";
+        ofn.lpstrFile = path;
+        ofn.nMaxFile = MAX_PATH * 2;
+        ofn.lpstrTitle = L"Choose Mission Artwork Image";
+        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+        if (GetOpenFileNameW(&ofn)) return savemgr::Utf8FromWide(path);
+        return "";
+    }
+
     static std::string BrowseForFolder(HWND owner, const wchar_t* title) {
         HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         bool did_init = SUCCEEDED(hr);
@@ -1170,6 +1188,30 @@ private:
         if (id == "open_saves") { savemgr::SaveManager::OpenInExplorer(mgr_.SaveRoot()); return; }
         if (id == "open_arch") { savemgr::SaveManager::OpenInExplorer(mgr_.ArchivesDir()); return; }
         if (id == "open_art") { savemgr::SaveManager::OpenInExplorer(mgr_.MissionArtDir()); return; }
+        if (id == "pick_mission_art" && !selected_id_.empty()) {
+            savemgr::SaveRecord rec;
+            if (mgr_.GetRecordById(selected_id_, rec)) {
+                std::string img = BrowseForImage(hwnd_);
+                if (!img.empty()) {
+                    fs::path src(img);
+                    std::string ext = src.extension().string();
+                    if (ext.empty()) ext = ".jpg";
+                    std::string slug = mission_art::Slugify(rec.info.chapter_or_mission.empty() ? rec.display_name : rec.info.chapter_or_mission);
+                    if (!slug.empty()) {
+                        std::error_code ec;
+                        fs::create_directories(mgr_.MissionArtDir(), ec);
+                        fs::path dst = mgr_.MissionArtDir() / (slug + ext);
+                        fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec);
+                        if (!ec) {
+                            img_cache_.Clear();
+                            status_banner_ = "Saved mission artwork for \"" + rec.display_name + "\".";
+                        }
+                    }
+                }
+            }
+            InvalidateRect(hwnd_, nullptr, FALSE);
+            return;
+        }
         if (id == "tab_saves") { tab_ = Tab::Saves; RefreshData(); }
         else if (id == "tab_auto") { tab_ = Tab::Autosave; }
         else if (id == "tab_hist") { tab_ = Tab::History; RefreshData(); }

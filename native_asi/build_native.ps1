@@ -48,7 +48,7 @@ New-Item -ItemType Directory -Path (Split-Path -Parent $OutAsi) -Force | Out-Nul
     "-Wl,-s,--gc-sections,--dynamicbase,--nxcompat,--high-entropy-va,--tsaware" `
     (Join-Path $NativeDir "dllmain.cpp") $ResObj `
     -o $OutAsi `
-    -lbcrypt -lshell32 -luser32 -lgdi32 -lgdiplus -lcomctl32 -lole32
+    -lbcrypt -lshell32 -luser32 -lgdi32 -lgdiplus -lcomctl32 -lcomdlg32 -lole32
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 # 4. Patch valid PE CheckSum into Optional Header using Windows ImageHlp!CheckSumMappedFile
