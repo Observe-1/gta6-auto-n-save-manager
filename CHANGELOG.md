@@ -3,15 +3,16 @@
 All notable changes to **GTA 6 Enhanced Save Manager (VODKA v0.8.1+ / LarpMoreBetter / LARP)** are documented here.
 
 ## [v4.0.0] - 2026-12-21
-### Major UI/UX Overhaul & Mission Artwork Engine
+### Major UI/UX Overhaul, Official GTA 6 Mission Artwork & Smart Retention
 - **Modern Matte Dark GDI+ UI:** Replaced legacy boxy Win32 GDI drawing with smooth anti-aliased GDI+ cards, clean luminance hierarchy, embedded app icon in a sleek 60px top navigation bar, and **4 streamlined tabs** (`Saves`, `Autosave`, `History`, `Settings`).
-- **Mission Artwork & Live In-Game Capture (`native_asi/mission_art.h`):**
-  - Automatically captures a crisp 16:9 in-game screenshot thumbnail (`thumbnails/<id>.jpg`) whenever a save or snapshot is archived while playing (process-scoped — never captures outside the game), and caches it by mission name so older saves from the same mission automatically show matching mission artwork.
-  - Supports custom mission artwork drops in `%LOCALAPPDATA%\GTA6SaveManager\mission_art\` matched by mission progress ID (`0x184C8E00.jpg`), mission slug (`down_to_earth.jpg`), or region (`leonida_keys.jpg`).
-  - Falls back gracefully to curated GDI+ Leonida region & time-of-day art backdrops so every save card looks cohesive immediately.
+- **Native Official GTA 6 Mission Artwork Extractor (`native_asi/ttdb_extractor.h`, `bcpack_tables.h`, `mission_catalog.h`):**
+  - Reads GTA 6's official **`1024×512` Rockstar mission stills** directly on demand from your own local `data/ttdb/ui/ttdb_ui.ttpf` (`RDS5/ETPF` texture store) via a pure native C++20 **Zlib + Xbox Series X|S BCPack (`MDU rANS` BC1/BC7) + Gfx10 detiler** — zero extra mods, zero bundled game assets, zero RPF9 keys, and zero new Windows DLL imports.
+  - Supports **79 official Chapters 1–5 mission stills** with auto-detection of `ttdb_ui.ttpf` (via `lmb.toml`, read-only VODKA `launcher-config.json`, `Settings` override, or `GTA6SaveManager.ini` `game_dir =`) and caches decoded JPEGs in `%LOCALAPPDATA%\GTA6SaveManager\mission_art\`.
+  - **4-Tier Mission Artwork + Hero Toggle Pill:** Custom per-mission artwork (`Set Mission Art...`) → Live 16:9 in-game capture (with pause-menu purple-screen filter) or Official GTA 6 mission still (toggleable via `Official Art` / `In-Game Cap` right on the hero banner) → Curated Leonida region & time-of-day art backdrop.
+- **Color-Coded Save Origin Tags & Filter Bar:** Every save is clearly labeled and filterable by origin: **`● MOD AUTO`** (emerald), **`● GTA AUTO`** (amber), **`● MANUAL`** (sky blue), and **`● PRE-SWAP`** (indigo), with matching filter pills (`All`, `★ Fav`, `Manual`, `GTA Auto`, `Mod Auto`).
 - **Progressive Disclosure (`Save Metadata ▾`):** Default save inspector shows only what players actually care about at a glance (Mission Artwork Hero Banner, Completion %, clean `Load Save` CTA, Money, Playtime, Location, Garage & Outfits, and Compare Diff). Power-user technical fields (SHA-256 hash, `SARC0000` container/version, Mission Progress ID, exact coordinates, file sizes, UTC timestamps, kills) remain one click away inside **`Save Metadata ▾`**.
-- **Simplified Navigation & Controls:** Modern pill toggle switch on the `Autosave` tab, friendly short dates (`Dec 20, 14:11`), and unified `History` tab combining **Story Timeline** and **Deleted Saves (Restore Bin)** with **Empty Trash**.
 - **Configurable Save Retention & Automatic Screenshot Cleanup:** Pick how many autosaves to keep (`5 / 10 / 15 / 25 / 50 / Keep All`) on the `Autosave` tab and an optional global unlocked save cap (`25 / 50 / 100 / Unlimited`) in `Settings` (persisted in `GTA6SaveManager.ini`). Whenever old saves are auto-evicted or permanently deleted from Trash, their captured screenshots (`thumbnails/<id>.jpg`) are deleted automatically too — ★ Favorites are always protected.
+- **Simplified Navigation & History:** Modern pill toggle switch on the `Autosave` tab, friendly short dates (`Dec 21, 22:11`), and unified `History` tab combining **Story Timeline** and **Deleted Saves (Restore Bin)** with **Empty Trash**.
 
 ## [v3.2.0] - 2026-12-21
 ### Configurable Multi-Runner Support (VODKA, LarpMoreBetter, Custom)

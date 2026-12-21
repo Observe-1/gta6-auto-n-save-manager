@@ -2,18 +2,31 @@
   GTA 6 ENHANCED SAVE MANAGER v4.0.0 — NATIVE SINGLE-FILE .ASI MOD
 ====================================================================
 
-ONE ~960 KB NATIVE C++ .ASI FILE. ZERO PYTHON. ZERO SETUP.
+ONE ~1.1 MB NATIVE C++20 .ASI FILE. ZERO PYTHON. ZERO SETUP.
 
 NEW IN v4.0.0
 -------------
 - Modern matte dark GDI+ interface with 4 clean tabs (Saves, Autosave,
   History, Settings) and an uncluttered visual save browser.
-- Mission Artwork & Automatic Live In-Game Capture: captures 16:9 game
-  thumbnails on save, matches custom `%LOCALAPPDATA%\GTA6SaveManager\mission_art\`
-  images by mission ID or name, and renders curated Leonida region art.
+- Official GTA 6 Mission Artwork & Live In-Game Capture:
+  * Extracts GTA 6's official 1024x512 mission stills on demand directly
+    from your own local `data\ttdb\ui\ttdb_ui.ttpf` (79 story missions,
+    zero bundled game assets) and caches them cleanly in `%LOCALAPPDATA%`.
+  * Captures crisp 16:9 live in-game thumbnails on save (skipping purple
+    pause screens) with a one-click `Official Art / In-Game Cap` toggle.
+  * Supports custom per-mission artwork (`Set Mission Art...`) + curated
+    Leonida region & time-of-day art backdrops.
+- Color-Coded Save Origin Tags & Filters:
+  * Instantly tell apart `MOD AUTO` (green), `GTA AUTO` (amber), `MANUAL`
+    (blue), and `PRE-SWAP` (indigo) with dedicated filter pills (`All`,
+    `★ Fav`, `Manual`, `GTA Auto`, `Mod Auto`).
 - Progressive Disclosure: clean player overview by default; SHA-256
   hashes, slot IDs, progress IDs, and exact coordinates live inside the
-  one-click "Save Metadata" drawer.
+  one-click `Save Metadata` drawer.
+- Configurable Save Retention Caps + Screenshot Cleanup: set Autosave
+  retention (5/10/15/25/50/All) and Max Unlocked Saves (25/50/100/All);
+  evicted/deleted saves automatically clean up their captured thumbnails
+  while always protecting ★ Favorites.
 
 --------------------------------------------------------------------
 OPTION 1: INSTALL VIA VODKA LAUNCHER (RECOMMENDED)
@@ -43,18 +56,23 @@ OPTION 2: MANUAL INSTALL (VODKA / LARP / LARPMOREBETTER / VISE)
 OPTIONAL: CONFIGURATION (GTA6SaveManager.ini & IN-GAME SETTINGS TAB)
 --------------------------------------------------------------------
 Auto-detects VODKA, portable LarpMoreBetter (`data\7952987A\saves`),
-and `LARP_DATA_DIR` / `VICTORY_DATA_DIR` / `VODKA_DATA_DIR` env vars.
-To override paths or hotkeys, use the in-game Settings tab or place a
-`GTA6SaveManager.ini` beside `GTA6SaveManager.asi` (or in
+`LARP_DATA_DIR` / `VICTORY_DATA_DIR` / `VODKA_DATA_DIR` env vars, and
+your GTA 6 `data\ttdb\ui\ttdb_ui.ttpf` game art archive.
+To override paths, retention caps, or hotkeys, use the Settings tab or
+place a `GTA6SaveManager.ini` beside `GTA6SaveManager.asi` (or in
 `%LOCALAPPDATA%\GTA6SaveManager\`):
   [paths]
   save_root =
   runner_dir =
   scripts_dir =
   data_dir =
+  game_dir =
   [hotkeys]
   toggle = F2
   autosave = F8
+  [retention]
+  autosave_pool_cap = 15
+  max_unlocked_saves = 0
 
 OPTIONAL: TRUE IN-ENGINE SILENT AUTOSAVE WITH VISE (NO MOD MENU)
 ----------------------------------------------------------------
@@ -74,16 +92,16 @@ CONTROLS
 
 DATA STORAGE & UNINSTALL
 ------------------------
-- Archives, settings & logs live safely outside VODKA's root at:
+- Archives, thumbnails, mission art cache, settings & logs live safely at:
      %LOCALAPPDATA%\GTA6SaveManager\
 - Updating: Close GTA 6 and overwrite `GTA6SaveManager.asi`.
   Your archived saves and settings are kept automatically.
-- Uninstalling: Delete `%LOCALAPPDATA%\VODKA\mods\GTA6SaveManager.asi`.
+- Uninstalling: Delete `GTA6SaveManager.asi` from `mods\` or `plugins\`.
   Your archived saves remain preserved in `%LOCALAPPDATA%\GTA6SaveManager\`.
 
 SAFETY & SOURCE CODE
 --------------------
-- Pure native C++20 Win32 DLL (~840 KB, 0-byte overlay, zero child processes).
+- Pure native C++20 Win32 DLL (~1.1 MB, 0-byte overlay, zero child processes).
 - Single-player only. Contains ZERO Rockstar Games files or assets.
 - Never modifies raw binary save files (100% read-only ASAV/JSAV decoding).
 - Open-Source MIT License & Releases:
