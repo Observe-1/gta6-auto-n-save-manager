@@ -10,7 +10,8 @@ All notable changes to **GTA 6 Enhanced Save Manager (VODKA v0.8.1+ / LarpMoreBe
   - Supports custom mission artwork drops in `%LOCALAPPDATA%\GTA6SaveManager\mission_art\` matched by mission progress ID (`0x184C8E00.jpg`), mission slug (`down_to_earth.jpg`), or region (`leonida_keys.jpg`).
   - Falls back gracefully to curated GDI+ Leonida region & time-of-day art backdrops so every save card looks cohesive immediately.
 - **Progressive Disclosure (`Save Metadata ▾`):** Default save inspector shows only what players actually care about at a glance (Mission Artwork Hero Banner, Completion %, clean `Load Save` CTA, Money, Playtime, Location, Garage & Outfits, and Compare Diff). Power-user technical fields (SHA-256 hash, `SARC0000` container/version, Mission Progress ID, exact coordinates, file sizes, UTC timestamps, kills) remain one click away inside **`Save Metadata ▾`**.
-- **Simplified Navigation & Controls:** Modern pill toggle switch on the `Autosave` tab, friendly short dates (`Dec 20, 14:11`), and unified `History` tab combining **Story Timeline** and **Deleted Saves (Restore Bin)**.
+- **Simplified Navigation & Controls:** Modern pill toggle switch on the `Autosave` tab, friendly short dates (`Dec 20, 14:11`), and unified `History` tab combining **Story Timeline** and **Deleted Saves (Restore Bin)** with **Empty Trash**.
+- **Configurable Save Retention & Automatic Screenshot Cleanup:** Pick how many autosaves to keep (`5 / 10 / 15 / 25 / 50 / Keep All`) on the `Autosave` tab and an optional global unlocked save cap (`25 / 50 / 100 / Unlimited`) in `Settings` (persisted in `GTA6SaveManager.ini`). Whenever old saves are auto-evicted or permanently deleted from Trash, their captured screenshots (`thumbnails/<id>.jpg`) are deleted automatically too — ★ Favorites are always protected.
 
 ## [v3.2.0] - 2026-12-21
 ### Configurable Multi-Runner Support (VODKA, LarpMoreBetter, Custom)

@@ -211,7 +211,8 @@ struct LiveSlotSummary {
 struct AppSettings {
     bool autosave_enabled = false;
     int autosave_interval_min = 5;
-    int rotating_pool_cap = 15;
+    int rotating_pool_cap = 15;       // 0 = keep all autosaves; >0 = auto-delete oldest unlocked autosaves
+    int max_total_saves = 0;          // 0 = unlimited; >0 = auto-delete oldest unlocked saves beyond cap
     bool show_toast_notifications = true;
     bool auto_tag_milestones = true;
     std::string custom_save_root;
@@ -404,7 +405,10 @@ public:
           << "data_dir = " << ini_.data_dir << "\n\n"
           << "[hotkeys]\n"
           << "toggle = " << (s.toggle_hotkey.empty() ? "F2" : s.toggle_hotkey) << "\n"
-          << "autosave = " << (s.autosave_hotkey.empty() ? "F8" : s.autosave_hotkey) << "\n";
+          << "autosave = " << (s.autosave_hotkey.empty() ? "F8" : s.autosave_hotkey) << "\n\n"
+          << "[retention]\n"
+          << "autosave_cap = " << s.rotating_pool_cap << "\n"
+          << "max_total_saves = " << s.max_total_saves << "\n";
         return true;
     }
 
@@ -442,6 +446,54 @@ public:
             SaveLibraryLocked();
         }
         WriteViseConfig();
+    }
+
+    int SetAutosavePoolCap(int cap) {
+        cap = (cap <= 0) ? 0 : std::clamp(cap, 1, 500);
+        int pruned = 0;
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            settings_.rotating_pool_cap = cap;
+            pruned = EvictRotatingAutosavesLocked();
+            SaveLibraryLocked();
+        }
+        WriteIniConfig();
+        return pruned;
+    }
+
+    int SetMaxTotalSaves(int cap) {
+        cap = (cap <= 0) ? 0 : std::clamp(cap, 1, 1000);
+        int pruned = 0;
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            settings_.max_total_saves = cap;
+            pruned = EnforceMaxTotalSavesLocked();
+            SaveLibraryLocked();
+        }
+        WriteIniConfig();
+        return pruned;
+    }
+
+    int EmptyRestoreBin() {
+        std::lock_guard<std::mutex> lk(mtx_);
+        int removed = 0;
+        std::error_code ec;
+        std::vector<SaveRecord> kept;
+        for (auto& r : records_) {
+            if (r.is_deleted) {
+                fs::remove_all(restore_dir_ / r.archive_rel, ec);
+                fs::remove_all(archives_dir_ / r.archive_rel, ec);
+                DeleteRecordThumbnail(r.id);
+                ++removed;
+            } else {
+                kept.push_back(std::move(r));
+            }
+        }
+        if (removed > 0) {
+            records_ = std::move(kept);
+            SaveLibraryLocked();
+        }
+        return removed;
     }
 
     int GetAutosaveRemainingSec() const {
@@ -1367,6 +1419,7 @@ private:
 
         records_.push_back(rec);
         if (category == "Autosave") EvictRotatingAutosavesLocked();
+        EnforceMaxTotalSavesLocked();
         SaveLibraryLocked();
         if (out_id) *out_id = rec_id;
 
@@ -1379,7 +1432,18 @@ private:
         return true;
     }
 
-    void EvictRotatingAutosavesLocked() {
+    void DeleteRecordThumbnail(const std::string& rec_id) const {
+        if (thumbnails_dir_.empty() || rec_id.empty()) return;
+        std::error_code ec;
+        const char* exts[] = {".jpg", ".jpeg", ".png", ".webp", ".bmp"};
+        for (const char* ext : exts) {
+            fs::path tp = thumbnails_dir_ / (rec_id + ext);
+            if (fs::exists(tp, ec)) fs::remove(tp, ec);
+        }
+    }
+
+    int EvictRotatingAutosavesLocked() {
+        if (settings_.rotating_pool_cap <= 0) return 0;  // 0 = keep all
         std::vector<size_t> auto_idxs;
         for (size_t i = 0; i < records_.size(); ++i) {
             const auto& r = records_[i];
@@ -1387,18 +1451,57 @@ private:
                 auto_idxs.push_back(i);
             }
         }
-        if ((int)auto_idxs.size() <= settings_.rotating_pool_cap) return;
+        if ((int)auto_idxs.size() <= settings_.rotating_pool_cap) return 0;
         std::sort(auto_idxs.begin(), auto_idxs.end(), [&](size_t a, size_t b) {
             return records_[a].slot_number < records_[b].slot_number;
         });
         int to_drop = (int)auto_idxs.size() - settings_.rotating_pool_cap;
         std::error_code ec;
+        std::set<size_t> drop_set;
         for (int k = 0; k < to_drop; ++k) {
-            auto& r = records_[auto_idxs[(size_t)k]];
-            fs::remove_all(archives_dir_ / r.archive_rel, ec);
-            r.is_deleted = true;
-            r.deleted_at = NowIsoUtc();
+            size_t idx = auto_idxs[(size_t)k];
+            fs::remove_all(archives_dir_ / records_[idx].archive_rel, ec);
+            DeleteRecordThumbnail(records_[idx].id);
+            drop_set.insert(idx);
         }
+        std::vector<SaveRecord> kept;
+        kept.reserve(records_.size() - drop_set.size());
+        for (size_t i = 0; i < records_.size(); ++i) {
+            if (!drop_set.count(i)) kept.push_back(std::move(records_[i]));
+        }
+        records_ = std::move(kept);
+        return to_drop;
+    }
+
+    int EnforceMaxTotalSavesLocked() {
+        if (settings_.max_total_saves <= 0) return 0;  // 0 = unlimited
+        std::vector<size_t> unlocked_idxs;
+        for (size_t i = 0; i < records_.size(); ++i) {
+            const auto& r = records_[i];
+            if (!r.is_deleted && !r.is_favorite && !r.is_locked) {
+                unlocked_idxs.push_back(i);
+            }
+        }
+        if ((int)unlocked_idxs.size() <= settings_.max_total_saves) return 0;
+        std::sort(unlocked_idxs.begin(), unlocked_idxs.end(), [&](size_t a, size_t b) {
+            return records_[a].slot_number < records_[b].slot_number;
+        });
+        int to_drop = (int)unlocked_idxs.size() - settings_.max_total_saves;
+        std::error_code ec;
+        std::set<size_t> drop_set;
+        for (int k = 0; k < to_drop; ++k) {
+            size_t idx = unlocked_idxs[(size_t)k];
+            fs::remove_all(archives_dir_ / records_[idx].archive_rel, ec);
+            DeleteRecordThumbnail(records_[idx].id);
+            drop_set.insert(idx);
+        }
+        std::vector<SaveRecord> kept;
+        kept.reserve(records_.size() - drop_set.size());
+        for (size_t i = 0; i < records_.size(); ++i) {
+            if (!drop_set.count(i)) kept.push_back(std::move(records_[i]));
+        }
+        records_ = std::move(kept);
+        return to_drop;
     }
 
     void PruneRestoreBinLocked() {
@@ -1414,8 +1517,10 @@ private:
         std::error_code ec;
         std::set<size_t> drop_set;
         for (size_t k = 0; k < drop_n; ++k) {
-            fs::remove_all(restore_dir_ / records_[del_idxs[k]].archive_rel, ec);
-            drop_set.insert(del_idxs[k]);
+            size_t idx = del_idxs[k];
+            fs::remove_all(restore_dir_ / records_[idx].archive_rel, ec);
+            DeleteRecordThumbnail(records_[idx].id);
+            drop_set.insert(idx);
         }
         std::vector<SaveRecord> kept;
         for (size_t i = 0; i < records_.size(); ++i) {
@@ -1431,6 +1536,7 @@ private:
         st.obj["autosave_enabled"] = V::Bool(settings_.autosave_enabled);
         st.obj["autosave_interval_min"] = V::Int(settings_.autosave_interval_min);
         st.obj["rotating_pool_cap"] = V::Int(settings_.rotating_pool_cap);
+        st.obj["max_total_saves"] = V::Int(settings_.max_total_saves);
         st.obj["show_toast_notifications"] = V::Bool(settings_.show_toast_notifications);
         st.obj["auto_tag_milestones"] = V::Bool(settings_.auto_tag_milestones);
         st.obj["custom_save_root"] = V::String(settings_.custom_save_root);
@@ -1522,6 +1628,7 @@ private:
             if (auto* v = st->get("autosave_enabled")) settings_.autosave_enabled = v->as_bool(false);
             if (auto* v = st->get("autosave_interval_min")) settings_.autosave_interval_min = (int)v->as_int(5);
             if (auto* v = st->get("rotating_pool_cap")) settings_.rotating_pool_cap = (int)v->as_int(15);
+            if (auto* v = st->get("max_total_saves")) settings_.max_total_saves = (int)v->as_int(0);
             if (auto* v = st->get("show_toast_notifications")) settings_.show_toast_notifications = v->as_bool(true);
             if (auto* v = st->get("auto_tag_milestones")) settings_.auto_tag_milestones = v->as_bool(true);
             if (auto* v = st->get("custom_save_root")) settings_.custom_save_root = v->as_string();

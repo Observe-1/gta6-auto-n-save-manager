@@ -210,6 +210,69 @@ int main() {
         std::printf("[PASS] v4.0.0 3-tier Mission Artwork Resolver tests!\n");
     }
 
+    // 7. Test configurable retention caps (Autosave cap + Global Max Saves + Empty Trash) & thumbnail cleanup!
+    {
+        savemgr::SaveManager ret_mgr(tmp / "ret_mgr_data");
+        auto s = ret_mgr.GetSettings();
+        s.custom_save_root = (tmp / "mock_saves").string();
+        ret_mgr.UpdateSettings(s);
+
+        // Create 4 Autosaves with mock captured thumbnails
+        std::vector<std::string> auto_ids;
+        for (int i = 0; i < 4; ++i) {
+            assert(ret_mgr.SyncLiveSaves(true, "Auto " + std::to_string(i), "", "Autosave") == 1);
+            auto recs = ret_mgr.ListRecords(false);
+            // Find newest slot
+            std::string newest_id;
+            int max_slot = -1;
+            for (const auto& r : recs) {
+                if (r.slot_number > max_slot) { max_slot = r.slot_number; newest_id = r.id; }
+            }
+            auto_ids.push_back(newest_id);
+            std::ofstream tf(ret_mgr.ThumbnailsDir() / (newest_id + ".jpg"));
+            tf << "fake_jpg";
+        }
+        // Cap autosaves to 2 -> oldest 2 must be deleted along with their thumbnails!
+        int pruned_auto = ret_mgr.SetAutosavePoolCap(2);
+        assert(pruned_auto == 2);
+        assert(!fs::exists(ret_mgr.ThumbnailsDir() / (auto_ids[0] + ".jpg")));
+        assert(!fs::exists(ret_mgr.ThumbnailsDir() / (auto_ids[1] + ".jpg")));
+        assert(fs::exists(ret_mgr.ThumbnailsDir() / (auto_ids[2] + ".jpg")));
+        assert(fs::exists(ret_mgr.ThumbnailsDir() / (auto_ids[3] + ".jpg")));
+
+        // Add 2 Manual saves (favorite the first so it is protected)
+        assert(ret_mgr.SyncLiveSaves(true, "Manual Fav", "", "Manual") == 1);
+        auto recs2 = ret_mgr.ListRecords(false);
+        std::string fav_id;
+        int ms = -1;
+        for (const auto& r : recs2) if (r.slot_number > ms) { ms = r.slot_number; fav_id = r.id; }
+        assert(ret_mgr.ToggleFavorite(fav_id));
+        { std::ofstream tf(ret_mgr.ThumbnailsDir() / (fav_id + ".jpg")); tf << "fav_jpg"; }
+
+        assert(ret_mgr.SyncLiveSaves(true, "Manual Normal", "", "Manual") == 1);
+        auto recs3 = ret_mgr.ListRecords(false);
+        std::string norm_id;
+        ms = -1;
+        for (const auto& r : recs3) if (r.slot_number > ms) { ms = r.slot_number; norm_id = r.id; }
+        { std::ofstream tf(ret_mgr.ThumbnailsDir() / (norm_id + ".jpg")); tf << "norm_jpg"; }
+
+        // Global cap = 1 unlocked save -> deletes the 2 remaining autosaves + thumbs, keeps norm_id + fav_id!
+        int pruned_glob = ret_mgr.SetMaxTotalSaves(1);
+        assert(pruned_glob == 2);
+        assert(!fs::exists(ret_mgr.ThumbnailsDir() / (auto_ids[2] + ".jpg")));
+        assert(!fs::exists(ret_mgr.ThumbnailsDir() / (auto_ids[3] + ".jpg")));
+        assert(fs::exists(ret_mgr.ThumbnailsDir() / (fav_id + ".jpg")));
+        assert(fs::exists(ret_mgr.ThumbnailsDir() / (norm_id + ".jpg")));
+
+        // Soft-delete norm_id -> thumbnail stays until EmptyRestoreBin(), then thumbnail is deleted!
+        std::string derr;
+        assert(ret_mgr.SoftDelete(norm_id, derr));
+        assert(fs::exists(ret_mgr.ThumbnailsDir() / (norm_id + ".jpg")));
+        assert(ret_mgr.EmptyRestoreBin() == 1);
+        assert(!fs::exists(ret_mgr.ThumbnailsDir() / (norm_id + ".jpg")));
+        std::printf("[PASS] Retention caps (Autosave + Max Total + Empty Trash) & thumbnail cleanup tests!\n");
+    }
+
     fs::remove_all(tmp, ec);
     std::printf("ALL_NATIVE_ASI_TESTS_PASSED\n");
     return 0;
