@@ -1,4 +1,4 @@
-// GTA 6 Enhanced Save Manager v3.2.0 — 100% Native C++20 Multi-Runner (VODKA / LarpMoreBetter / LARP) ASI Plugin
+// GTA 6 Enhanced Save Manager v4.0.0 — 100% Native C++20 Multi-Runner (VODKA / LarpMoreBetter / LARP) ASI Plugin
 // Zero Python runtime, zero PE overlay, zero child processes, zero dropped executables.
 // Open Source (MIT): https://github.com/Observe-1/gta6-auto-n-save-manager
 
@@ -52,7 +52,7 @@ DWORD WINAPI MainPluginThread(LPVOID) {
 
 // Exported clean diagnostic entrypoint for automated unit testing
 extern "C" __declspec(dllexport) int WINAPI GTA6SaveManager_GetVersion() {
-    return 30200;  // v3.2.0
+    return 40000;  // v4.0.0
 }
 
 BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID /*reserved*/) {

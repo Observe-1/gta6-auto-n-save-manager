@@ -39,6 +39,7 @@ struct SaveInfo {
     uint64_t compressed_size = 0;
     uint64_t uncompressed_size = 0;
     std::string internal_checksum_hex;
+    std::string progress_flags_hex;
 
     bool is_decoded = false;
     bool has_money = false;
@@ -360,6 +361,7 @@ inline SaveInfo ParseSavePath(const fs::path& path) {
     std::string raw_title = DecodeUtf16Z(data.data() + 0x28, 0x100);
     std::string slot_name = DecodeAsciiZ(data.data() + 0x128, 0x28);
     uint32_t auto_flags = ReadU32(data.data() + 0x150);
+    uint32_t progress_flags = ReadU32(data.data() + 0x154);
     float comp_pct = ReadF32(data.data() + 0x158);
     uint32_t slot_idx = ReadU32(data.data() + 0x15C);
     uint32_t internal_crc = ReadU32(data.data() + 0x160);
@@ -376,6 +378,10 @@ inline SaveInfo ParseSavePath(const fs::path& path) {
     char crcBuf[16];
     std::snprintf(crcBuf, sizeof(crcBuf), "0x%08X", internal_crc);
     info.internal_checksum_hex = crcBuf;
+
+    char pfBuf[16];
+    std::snprintf(pfBuf, sizeof(pfBuf), "0x%08X", progress_flags);
+    info.progress_flags_hex = pfBuf;
 
     info.is_autosave = ((auto_flags & 0x00010000u) != 0) || (slot_idx == 15) ||
                        (raw_title.rfind("(Autosave)", 0) == 0);

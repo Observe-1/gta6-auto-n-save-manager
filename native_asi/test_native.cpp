@@ -175,6 +175,41 @@ int main() {
         std::printf("[PASS] LARP_DATA_DIR env var auto-detection!\n");
     }
 
+    // 6. Test v4.0.0 3-tier mission artwork resolver (thumb -> mission ID / slug -> region -> fallback)
+    {
+        fs::path th_dir = tmp / "thumbs";
+        fs::path ma_dir = tmp / "mission_art";
+        fs::create_directories(th_dir, ec);
+        fs::create_directories(ma_dir, ec);
+
+        // Fallback to procedural backdrop when no image exists
+        auto a0 = mission_art::ResolveArtwork(th_dir, "slot_0001", ma_dir, "Down to Earth", "0x184C8E00", "Leonida Keys (-3668, -4815)");
+        assert(a0.path.empty());
+        assert(a0.source_label == "Leonida Region Backdrop");
+
+        // Region art match
+        { std::ofstream f(ma_dir / "leonida_keys.jpg"); f << "stub"; }
+        auto a1 = mission_art::ResolveArtwork(th_dir, "slot_0001", ma_dir, "Down to Earth", "0x184C8E00", "Leonida Keys (-3668, -4815)");
+        assert(a1.path.filename() == "leonida_keys.jpg");
+
+        // Mission slug beats region art
+        { std::ofstream f(ma_dir / "down_to_earth.jpg"); f << "stub"; }
+        auto a2 = mission_art::ResolveArtwork(th_dir, "slot_0001", ma_dir, "Down to Earth", "0x184C8E00", "Leonida Keys (-3668, -4815)");
+        assert(a2.path.filename() == "down_to_earth.jpg");
+
+        // Mission progress ID beats slug
+        { std::ofstream f(ma_dir / "0x184C8E00.png"); f << "stub"; }
+        auto a3 = mission_art::ResolveArtwork(th_dir, "slot_0001", ma_dir, "Down to Earth", "0x184C8E00", "Leonida Keys (-3668, -4815)");
+        assert(a3.path.filename() == "0x184C8E00.png");
+
+        // Per-save captured thumbnail beats all
+        { std::ofstream f(th_dir / "slot_0001.jpg"); f << "stub"; }
+        auto a4 = mission_art::ResolveArtwork(th_dir, "slot_0001", ma_dir, "Down to Earth", "0x184C8E00", "Leonida Keys (-3668, -4815)");
+        assert(a4.path.filename() == "slot_0001.jpg");
+        assert(a4.source_label == "Captured In-Game Frame");
+        std::printf("[PASS] v4.0.0 3-tier Mission Artwork Resolver tests!\n");
+    }
+
     fs::remove_all(tmp, ec);
     std::printf("ALL_NATIVE_ASI_TESTS_PASSED\n");
     return 0;

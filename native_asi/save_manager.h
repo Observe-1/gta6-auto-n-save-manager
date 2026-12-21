@@ -20,12 +20,13 @@
 
 #include "asav_parser.h"
 #include "json_mini.h"
+#include "mission_art.h"
 
 namespace fs = std::filesystem;
 
 namespace savemgr {
 
-inline const char* kAppVersion = "3.2.0";
+inline const char* kAppVersion = "4.0.0";
 
 inline std::string Trim(std::string s) {
     auto is_ws = [](unsigned char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
@@ -261,12 +262,16 @@ public:
         }
         archives_dir_ = data_root_ / "archives";
         restore_dir_ = data_root_ / "restore_bin";
+        thumbnails_dir_ = data_root_ / "thumbnails";
+        mission_art_dir_ = data_root_ / "mission_art";
         db_file_ = data_root_ / "data" / "library.json";
         log_file_ = data_root_ / "logs" / "native_asi.log";
 
         std::error_code ec;
         fs::create_directories(archives_dir_, ec);
         fs::create_directories(restore_dir_, ec);
+        fs::create_directories(thumbnails_dir_, ec);
+        fs::create_directories(mission_art_dir_, ec);
         fs::create_directories(db_file_.parent_path(), ec);
         fs::create_directories(log_file_.parent_path(), ec);
 
@@ -293,6 +298,9 @@ public:
 
     fs::path DataRoot() const { return data_root_; }
     fs::path ArchivesDir() const { return archives_dir_; }
+    fs::path ThumbnailsDir() const { return thumbnails_dir_; }
+    fs::path MissionArtDir() const { return mission_art_dir_; }
+    void SetOverlayHwnd(HWND h) { overlay_hwnd_.store(h); }
     fs::path SaveRoot() const {
         std::lock_guard<std::mutex> lk(mtx_);
         return settings_.custom_save_root.empty() ? save_root_ : fs::path(settings_.custom_save_root);
@@ -956,6 +964,9 @@ private:
     fs::path host_dir_;
     fs::path archives_dir_;
     fs::path restore_dir_;
+    fs::path thumbnails_dir_;
+    fs::path mission_art_dir_;
+    std::atomic<HWND> overlay_hwnd_{nullptr};
     fs::path db_file_;
     fs::path log_file_;
     fs::path save_root_;
@@ -1358,6 +1369,13 @@ private:
         if (category == "Autosave") EvictRotatingAutosavesLocked();
         SaveLibraryLocked();
         if (out_id) *out_id = rec_id;
+
+        // Best-effort live in-game frame capture (outside raw archive folder; never touches SHA-256!)
+        HWND ov = overlay_hwnd_.load();
+        fs::path thumb_dst = thumbnails_dir_ / (rec_id + ".jpg");
+        std::string mslug = mission_art::Slugify(rec.info.chapter_or_mission);
+        fs::path mission_cache = !mslug.empty() ? (mission_art_dir_ / (mslug + ".jpg")) : fs::path();
+        mission_art::CaptureGameThumbnail(ov, thumb_dst, mission_cache);
         return true;
     }
 
@@ -1454,13 +1472,22 @@ private:
             inf.obj["format_label"] = V::String(r.info.format_label);
             inf.obj["mission_name"] = V::String(r.info.mission_name);
             inf.obj["chapter_or_mission"] = V::String(r.info.chapter_or_mission);
+            inf.obj["progress_flags_hex"] = V::String(r.info.progress_flags_hex);
+            inf.obj["compressed_size"] = V::Int((int64_t)r.info.compressed_size);
+            inf.obj["uncompressed_size"] = V::Int((int64_t)r.info.uncompressed_size);
             inf.obj["save_timestamp"] = V::String(r.info.save_timestamp);
             inf.obj["has_completion"] = V::Bool(r.info.has_completion);
             inf.obj["completion_pct"] = V::Double(r.info.completion_pct);
             inf.obj["has_money"] = V::Bool(r.info.has_money);
             inf.obj["money"] = V::Int(r.info.money);
+            inf.obj["money_pocket"] = V::Int(r.info.money_pocket);
+            inf.obj["money_bank"] = V::Int(r.info.money_bank);
+            inf.obj["money_stash"] = V::Int(r.info.money_stash);
+            inf.obj["money_savings"] = V::Int(r.info.money_savings);
             inf.obj["has_playtime"] = V::Bool(r.info.has_playtime);
             inf.obj["playtime_seconds"] = V::Int(r.info.playtime_seconds);
+            inf.obj["kills"] = V::Int(r.info.kills);
+            inf.obj["in_game_clock"] = V::String(r.info.in_game_clock);
             inf.obj["in_game_location"] = V::String(r.info.in_game_location);
             inf.obj["wanted_status"] = V::String(r.info.wanted_status);
             inf.obj["outfit_loadout"] = V::String(r.info.outfit_loadout);
@@ -1541,13 +1568,22 @@ private:
                     if (auto* v = inf->get("format_label")) r.info.format_label = v->as_string();
                     if (auto* v = inf->get("mission_name")) r.info.mission_name = v->as_string();
                     if (auto* v = inf->get("chapter_or_mission")) r.info.chapter_or_mission = v->as_string();
+                    if (auto* v = inf->get("progress_flags_hex")) r.info.progress_flags_hex = v->as_string();
+                    if (auto* v = inf->get("compressed_size")) r.info.compressed_size = (uint64_t)v->as_int();
+                    if (auto* v = inf->get("uncompressed_size")) r.info.uncompressed_size = (uint64_t)v->as_int();
                     if (auto* v = inf->get("save_timestamp")) r.info.save_timestamp = v->as_string();
                     if (auto* v = inf->get("has_completion")) r.info.has_completion = v->as_bool();
                     if (auto* v = inf->get("completion_pct")) r.info.completion_pct = v->as_double();
                     if (auto* v = inf->get("has_money")) r.info.has_money = v->as_bool();
                     if (auto* v = inf->get("money")) r.info.money = v->as_int();
+                    if (auto* v = inf->get("money_pocket")) r.info.money_pocket = v->as_int();
+                    if (auto* v = inf->get("money_bank")) r.info.money_bank = v->as_int();
+                    if (auto* v = inf->get("money_stash")) r.info.money_stash = v->as_int();
+                    if (auto* v = inf->get("money_savings")) r.info.money_savings = v->as_int();
                     if (auto* v = inf->get("has_playtime")) r.info.has_playtime = v->as_bool();
                     if (auto* v = inf->get("playtime_seconds")) r.info.playtime_seconds = v->as_int();
+                    if (auto* v = inf->get("kills")) r.info.kills = v->as_int();
+                    if (auto* v = inf->get("in_game_clock")) r.info.in_game_clock = v->as_string();
                     if (auto* v = inf->get("in_game_location")) r.info.in_game_location = v->as_string();
                     if (auto* v = inf->get("wanted_status")) r.info.wanted_status = v->as_string();
                     if (auto* v = inf->get("outfit_loadout")) r.info.outfit_loadout = v->as_string();

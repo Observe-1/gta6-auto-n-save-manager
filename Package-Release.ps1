@@ -7,7 +7,7 @@ $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $Root
 
-$Ver = "3.2.0"
+$Ver = "4.0.0"
 $DistDir = Join-Path $Root "dist"
 $StageDir = Join-Path $DistDir "_stage_asi"
 $AsiPath = Join-Path $DistDir "GTA6SaveManager.asi"

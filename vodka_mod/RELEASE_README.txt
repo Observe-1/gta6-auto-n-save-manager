@@ -1,8 +1,19 @@
 ====================================================================
-  GTA 6 ENHANCED SAVE MANAGER v3.2.0 — NATIVE SINGLE-FILE .ASI MOD
+  GTA 6 ENHANCED SAVE MANAGER v4.0.0 — NATIVE SINGLE-FILE .ASI MOD
 ====================================================================
 
-ONE ~840 KB NATIVE C++ .ASI FILE. ZERO PYTHON. ZERO SETUP.
+ONE ~960 KB NATIVE C++ .ASI FILE. ZERO PYTHON. ZERO SETUP.
+
+NEW IN v4.0.0
+-------------
+- Modern matte dark GDI+ interface with 4 clean tabs (Saves, Autosave,
+  History, Settings) and an uncluttered visual save browser.
+- Mission Artwork & Automatic Live In-Game Capture: captures 16:9 game
+  thumbnails on save, matches custom `%LOCALAPPDATA%\GTA6SaveManager\mission_art\`
+  images by mission ID or name, and renders curated Leonida region art.
+- Progressive Disclosure: clean player overview by default; SHA-256
+  hashes, slot IDs, progress IDs, and exact coordinates live inside the
+  one-click "Save Metadata" drawer.
 
 --------------------------------------------------------------------
 OPTION 1: INSTALL VIA VODKA LAUNCHER (RECOMMENDED)

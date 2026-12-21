@@ -2,6 +2,16 @@
 
 All notable changes to **GTA 6 Enhanced Save Manager (VODKA v0.8.1+ / LarpMoreBetter / LARP)** are documented here.
 
+## [v4.0.0] - 2026-12-21
+### Major UI/UX Overhaul & Mission Artwork Engine
+- **Modern Matte Dark GDI+ UI:** Replaced legacy boxy Win32 GDI drawing with smooth anti-aliased GDI+ cards, clean luminance hierarchy, embedded app icon in a sleek 60px top navigation bar, and **4 streamlined tabs** (`Saves`, `Autosave`, `History`, `Settings`).
+- **Mission Artwork & Live In-Game Capture (`native_asi/mission_art.h`):**
+  - Automatically captures a crisp 16:9 in-game screenshot thumbnail (`thumbnails/<id>.jpg`) whenever a save or snapshot is archived while playing (process-scoped — never captures outside the game), and caches it by mission name so older saves from the same mission automatically show matching mission artwork.
+  - Supports custom mission artwork drops in `%LOCALAPPDATA%\GTA6SaveManager\mission_art\` matched by mission progress ID (`0x184C8E00.jpg`), mission slug (`down_to_earth.jpg`), or region (`leonida_keys.jpg`).
+  - Falls back gracefully to curated GDI+ Leonida region & time-of-day art backdrops so every save card looks cohesive immediately.
+- **Progressive Disclosure (`Save Metadata ▾`):** Default save inspector shows only what players actually care about at a glance (Mission Artwork Hero Banner, Completion %, clean `Load Save` CTA, Money, Playtime, Location, Garage & Outfits, and Compare Diff). Power-user technical fields (SHA-256 hash, `SARC0000` container/version, Mission Progress ID, exact coordinates, file sizes, UTC timestamps, kills) remain one click away inside **`Save Metadata ▾`**.
+- **Simplified Navigation & Controls:** Modern pill toggle switch on the `Autosave` tab, friendly short dates (`Dec 20, 14:11`), and unified `History` tab combining **Story Timeline** and **Deleted Saves (Restore Bin)**.
+
 ## [v3.2.0] - 2026-12-21
 ### Configurable Multi-Runner Support (VODKA, LarpMoreBetter, Custom)
 - **Smart Auto-Detection:** Automatically resolves the active host executable directory, plugin directory, and VISE `scripts\` folder. Detects live save roots in priority order: custom override (`library.json` / `GTA6SaveManager.ini`) -> `LARP_DATA_DIR` / `VICTORY_DATA_DIR` / `VODKA_DATA_DIR` env vars -> runner-relative `data\7952987A\saves` (portable LarpMoreBetter `bin\..\data\...`) -> `%APPDATA%\app.skuza.vodka\data\...` -> `%LOCALAPPDATA%\larp-more-better\data\...`.

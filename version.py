@@ -1,14 +1,24 @@
 """Application version, release history, and distribution metadata."""
 
 APP_NAME = "GTA 6 Enhanced Save Manager"
-APP_ID = "Observe1.GTA6EnhancedSaveManager.V3"
-__version__ = "3.2.0"
+APP_ID = "Observe1.GTA6EnhancedSaveManager.V4"
+__version__ = "4.0.0"
 BUILD_DATE = "2026-12-21"
 TARGET_RUNTIME = "VODKA v0.8.1+ / LarpMoreBetter / LARP"
 REPO_URL = "https://github.com/Observe-1/gta6-auto-n-save-manager"
 VISE_RELEASES_URL = "https://github.com/letilav0/VISE/releases/latest"
 
 CHANGELOG = [
+    (
+        "v4.0.0",
+        "2026-12-21",
+        [
+            "Major UI/UX Redesign: Modern anti-aliased matte dark GDI+ interface with 4 clean top tabs (Saves, Autosave, History, Settings)",
+            "Mission Artwork & Live In-Game Capture: Automatically captures 16:9 game frame thumbnails on save, supports custom mission_art/ matching by mission ID or name, and renders curated Leonida region & time-of-day art backdrops",
+            "Progressive Disclosure (Save Metadata): Clean player-first overview by default with SHA-256 hashes, SARC slot IDs, progress flags, and raw coordinates tucked neatly behind an expandable 'Save Metadata' toggle",
+            "Modern pill toggle switch for Silent Autosave, friendly timestamps, slim scrollbar, and unified History tab (Story Timeline + Deleted Saves)",
+        ],
+    ),
     (
         "v3.2.0",
         "2026-12-21",
