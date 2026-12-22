@@ -56,10 +56,78 @@ struct SaveInfo {
     std::string in_game_location;
     std::string wanted_status;
     std::string in_game_clock;
+    std::string in_game_date;
+    std::string in_game_weather;
     std::vector<std::string> garage_vehicles;
     std::string outfit_loadout;
     std::string warning;
 };
+
+// Maps GTA 6 weather JOAAT hashes (from VISE MISC::GET_PREV_WEATHER_TYPE_HASH_NAME or JSAV)
+// to clean player-friendly weather names. Weather type names derived from MIT ViceHook weatherlist.h.
+inline std::string ResolveWeatherHash(uint32_t h) {
+    if (h == 0) return "";
+    static const std::unordered_map<uint32_t, std::string> kMap = []() {
+        std::unordered_map<uint32_t, std::string> m;
+        auto add_group = [&](const char* label, std::initializer_list<const char*> names) {
+            for (const char* n : names) {
+                uint32_t j = 0;
+                for (const unsigned char* p = (const unsigned char*)n; *p; ++p) {
+                    unsigned char c = *p;
+                    if (c >= 'A' && c <= 'Z') c = (unsigned char)(c - 'A' + 'a');
+                    j += c; j += (j << 10); j ^= (j >> 6);
+                }
+                j += (j << 3); j ^= (j >> 11); j += (j << 15);
+                m[j] = label;
+            }
+        };
+        add_group("Sunny", {"SUNNY", "EXTRASUNNY", "AM_Sunny", "AM_Sunny_W", "AM_Sunny_Sp", "AM_Sunny_Su", "AM_Sunny_Au"});
+        add_group("Clear & Bright", {"HIGHPRESSURE", "AM_HighPressure", "AM_HighPressure_cool",
+            "AM_HighPressure_W", "AM_HighPressure_coolN_W", "AM_HighPressure_Sp",
+            "AM_HighPressure_CoolN_Sp", "AM_HighPressure_Su", "AM_HighPressure_Au"});
+        add_group("Clear Skies", {"CLEAR", "AM_Clear", "AM_Clear_cool", "AM_Clear_W", "AM_Clear_coolN_W",
+            "AM_Clear_Sp", "AM_Clear_Su", "AM_Clear_Cool_Su", "AM_Clear_Au", "AM_Clear_Cool_Au"});
+        add_group("Partly Cloudy", {"AM_Scattered_Clouds", "AM_Scattered_Clouds_W", "AM_Scattered_Clouds_Sp",
+            "AM_Scattered_Clouds_Su", "AM_Scattered_Cool_Clouds_Su", "AM_Scattered_Clouds_Au",
+            "AM_Scattered_Clouds_Cool_Au", "AM_Mixed", "AM_Mixed_W", "AM_Mixed_Sp", "AM_Mixed_Su",
+            "AM_Mixed_Cool_Su", "AM_Mixed_Au"});
+        add_group("Cloudy", {"CLOUDS", "AM_Clouds", "AM_clouds", "AM_Clouds_Sp", "AM_Clouds_Su", "AM_Clouds_Au",
+            "AM_Mixed_Heavy", "AM_MIXED_HEAVY", "AM_Mixed_Heavy_Su", "AM_Mixed_Heavy_Au",
+            "AM_Convection", "AM_Convection_W", "AM_Convection_Sp", "AM_Convection_Su", "AM_Convection_Au"});
+        add_group("Overcast", {"OVERCAST", "OVERCASTDARK", "AM_Overcast", "AM_OVERCAST", "AM_OVERCAST_LIGHT",
+            "AM_Overcast_Bright", "AM_Overcast_Bright_W", "AM_Overcast_Bright_Sp",
+            "AM_Overcast_Bright_Su", "AM_Overcast_Bright_Cool_Su", "AM_Overcast_Su",
+            "AM_Overcast_Bright_Au", "AM_Overcast_Au"});
+        add_group("Misty", {"MISTY", "AM_Misty", "AM_misty", "AM_PatchyMist", "AM_Misty_W", "AM_PatchyMist_W",
+            "AM_Misty_Sp", "AM_PatchyMist_Sp", "AM_Misty_Au", "AM_PatchyMist_Au"});
+        add_group("Foggy", {"FOG", "FOGGY", "AM_Fog", "AM_VeryFoggy", "AM_Fog_W", "AM_VeryFoggy_W",
+            "AM_Fog_Sp", "AM_VeryFoggy_Sp", "AM_Fog_Au", "AM_VeryFoggy_Au"});
+        add_group("Sea Fog", {"AM_Seafog", "AM_Seafog_W", "AM_Seafog_Sp", "AM_Seafog_Au"});
+        add_group("Hazy", {"SMOG", "AM_Haze", "AM_Haze_Cool", "AM_VeryHaze", "AM_Haze_Su",
+            "AM_Haze_Cool_Su", "AM_VeryHaze_Su", "AM_Haze_Au"});
+        add_group("Light Drizzle", {"DRIZZLE", "AM_Drizzle", "AM_Drizzle_W", "AM_Drizzle_Sp",
+            "AM_Drizzle_Su", "AM_Drizzle_Au"});
+        add_group("Passing Showers", {"SHOWER", "AM_Shower", "AM_HeavyShowerA", "AM_HeavyShowerB",
+            "AM_Shower_W", "AM_Shower_Sp", "AM_Shower_Clear_Sp", "AM_Shower_Mixed_Sp",
+            "AM_Shower_MixedH_Sp", "AM_Shower_Thin_Sp", "AM_Shower_Thick_Sp",
+            "AM_Shower_Su", "AM_Shower_Clear_Su", "AM_Shower_Mixed_Su", "AM_Shower_MixedH_Su",
+            "AM_Shower_Thin_Su", "AM_Shower_Thick_Su", "AM_HeavyShowerA_Su", "AM_HeavyShowerB_Su",
+            "AM_Shower_Au", "AM_Shower_Clear_Au", "AM_Shower_Mixed_Au", "AM_Shower_MixedH_Au",
+            "AM_Shower_Thin_Au", "AM_Shower_Thick_Au", "AM_HeavyShowerA_Au", "AM_HeavyShowerB_Au"});
+        add_group("Rain", {"RAIN", "AM_Rain", "AM_Rain_Sp", "AM_Rain_Su", "AM_Rain_Au"});
+        add_group("Heavy Rain", {"AM_HeavyRain", "AM_HeavyRain_Sp", "AM_HeavyRain_Su", "AM_HeavyRain_Au"});
+        add_group("Thunderstorm", {"THUNDER", "THUNDERSTORM", "AM_Thunder", "AM_Thunder_Lightning",
+            "AM_Thunder_Storm", "AM_Thunder_Su", "AM_Thunder_Thick_Su", "AM_Thunder_Lightning_Su",
+            "AM_Thunder_Storm_Su", "AM_Thunder_Au", "AM_Thunder_Thick_Au", "AM_Thunder_Lightning_Au",
+            "AM_Thunder_Storm_Au"});
+        add_group("Tropical Storm", {"AM_Tropical_Storm", "AM_Tropical_Storm_Su", "AM_Tropical_Storm_Au"});
+        add_group("Hurricane", {"HURRICANE", "AM_Hurricane", "AM_Hurricane_Au"});
+        add_group("Sandstorm", {"SandStorm"});
+        return m;
+    }();
+    auto it = kMap.find(h);
+    return (it != kMap.end()) ? it->second : "";
+}
 
 inline uint32_t ReadU32(const uint8_t* p) {
     uint32_t v = 0;
@@ -546,16 +614,41 @@ inline SaveInfo ParseSavePath(const fs::path& path) {
                                 }
                             }
 
-                            // 2. SimpleVariables (clock)
+                            // 2. SimpleVariables (clock, date, optional weather hash)
                             if (auto it = secs.find(SEC_SVARS); it != secs.end()) {
                                 auto* w1 = it->second.get("$0x7a47cb05");
                                 auto* sv = w1 ? w1->get("$0x765fb4e3") : nullptr;
-                                if (sv && sv->get("$0xc8893d05")) {
-                                    int hh = (int)sv->get("$0xc8893d05")->as_int();
-                                    int mm = sv->get("$0xfb8c5018") ? (int)sv->get("$0xfb8c5018")->as_int() : 0;
-                                    char cbuf[16];
-                                    std::snprintf(cbuf, sizeof(cbuf), "%02d:%02d", hh, mm);
-                                    info.in_game_clock = cbuf;
+                                if (sv && sv->is_object()) {
+                                    if (sv->get("$0xc8893d05")) {
+                                        int hh = (int)sv->get("$0xc8893d05")->as_int();
+                                        int mm = sv->get("$0xfb8c5018") ? (int)sv->get("$0xfb8c5018")->as_int() : 0;
+                                        char cbuf[16];
+                                        std::snprintf(cbuf, sizeof(cbuf), "%02d:%02d", hh, mm);
+                                        info.in_game_clock = cbuf;
+                                    }
+                                    if (sv->get("$0xbb64a995") && sv->get("$0xdbcb068b")) {
+                                        static const char* kMo[] = {
+                                            "Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"
+                                        };
+                                        int mo = (int)sv->get("$0xbb64a995")->as_int();
+                                        int dy = (int)sv->get("$0xdbcb068b")->as_int();
+                                        if (mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31) {
+                                            char dbuf[24];
+                                            std::snprintf(dbuf, sizeof(dbuf), "%s %d", kMo[mo - 1], dy);
+                                            info.in_game_date = dbuf;
+                                        }
+                                    }
+                                    // Check candidate weather hash slots if present
+                                    const char* wkeys[] = {"$0xab38329c", "$0xd0186cd3", "$0x48981adb"};
+                                    for (const char* wk : wkeys) {
+                                        if (auto* wv = sv->get(wk)) {
+                                            std::string wn = ResolveWeatherHash((uint32_t)wv->as_int());
+                                            if (!wn.empty()) {
+                                                info.in_game_weather = wn;
+                                                break;
+                                            }
+                                        }
+                                    }
                                 }
                             }
 

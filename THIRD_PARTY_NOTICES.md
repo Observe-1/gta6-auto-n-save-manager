@@ -16,5 +16,5 @@
 
 ## 3. `ViceHook` (MIT License)
 - **Source:** https://github.com/0x000NULL/vicehook
-- **Used in:** `native_asi/mission_catalog.h` (story mission ID list and `GRID_SML_L_*` MurmurHash3 key naming convention)
+- **Used in:** `native_asi/mission_catalog.h` (story mission ID list and `GRID_SML_L_*` MurmurHash3 key naming convention), `native_asi/asav_parser.h` (`kWeatherTypes` GTA 6 weather type names)
 - **License:** MIT License

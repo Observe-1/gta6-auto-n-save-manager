@@ -2,6 +2,14 @@
 
 All notable changes to **GTA 6 Enhanced Save Manager (VODKA v0.8.1+ / LarpMoreBetter / LARP)** are documented here.
 
+## [v4.1.0] - 2026-12-22
+### Dual Visual Showcase, Click-to-Expand Lightbox & Leonida Atmosphere Banner
+- **Expanded Window Size (`1340×840`, monitor-clamped):** Spacious layout giving generous breathing room to the save list, side-by-side artwork cards, stats, and expanded Leonida atmosphere banner.
+- **In-Game Capture Primary in Save List:** Left-hand save cards always display each save's captured in-game frame first (falling back to Official Mission Art → Leonida backdrop only when no live capture exists), plus improved game-window lookup so manual **`+ Save Now`** snapshots capture live GTA 6 frames behind the overlay too.
+- **Side-by-Side Dual Artwork Showcase in Selected View:** Selecting a save now shows **both** **Official Mission Art** (left) and **In-Game Capture** (right) simultaneously — no more toggling or losing sight of either image.
+- **Click-to-Expand Full-View Lightbox + Minimize Button:** Click **Mission Art**, **In-Game Capture**, or the **Leonida Location Backdrop** to expand it full-size with zero cropping, a rich descriptive caption of what is shown, quick view switchers, and a prominent **`− Minimize`** button (`Esc` minimizes the lightbox without closing the Save Manager).
+- **Expanded Bottom Location, In-Game Time & Weather Card:** Full-width bottom banner powered by the curated **Leonida Region Backdrop** artwork with dynamic sky, time-of-day (12h AM/PM + period + in-game date from JSAV `SimpleVariables`), and weather visuals (sun/moon/stars, clouds, mist, rain streaks, thunderstorm lightning), plus live GTA 6 weather capture via VISE (`MISC::GET_PREV_WEATHER_TYPE_HASH_NAME`) mapped across 168 GTA 6 weather types.
+
 ## [v4.0.0] - 2026-12-21
 ### Major UI/UX Overhaul, Official GTA 6 Mission Artwork & Smart Retention
 - **Modern Matte Dark GDI+ UI:** Replaced legacy boxy Win32 GDI drawing with smooth anti-aliased GDI+ cards, clean luminance hierarchy, embedded app icon in a sleek 60px top navigation bar, and **4 streamlined tabs** (`Saves`, `Autosave`, `History`, `Settings`).

@@ -77,6 +77,7 @@ inline OriginBadge GetOriginBadge(savemgr::SaveOrigin o) {
 }
 
 enum class Tab { Saves = 0, Autosave, History, Settings };
+enum class ExpandedArt { None = 0, MissionArt, LiveCapture, LocationBackdrop };
 
 struct HitButton {
     RECT rc{};
@@ -203,16 +204,21 @@ public:
         visible_ = !visible_;
         if (visible_) {
             RefreshData();
-            int sw = GetSystemMetrics(SM_CXSCREEN);
-            int sh = GetSystemMetrics(SM_CYSCREEN);
-            int w = std::min(1120, sw - 80);
-            int h = std::min(700, sh - 80);
-            SetWindowPos(hwnd_, HWND_TOPMOST, (sw - w) / 2, (sh - h) / 2, w, h, SWP_SHOWWINDOW);
+            RECT work{};
+            if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0)) {
+                work = {0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+            }
+            int sw = work.right - work.left;
+            int sh = work.bottom - work.top;
+            int w = std::min(1340, std::max(980, sw - 48));
+            int h = std::min(840, std::max(680, sh - 48));
+            SetWindowPos(hwnd_, HWND_TOPMOST, work.left + (sw - w) / 2, work.top + (sh - h) / 2, w, h, SWP_SHOWWINDOW);
             HRGN rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, 20, 20);
             SetWindowRgn(hwnd_, rgn, TRUE);
             SetForegroundWindow(hwnd_);
             InvalidateRect(hwnd_, nullptr, FALSE);
         } else {
+            expanded_art_ = ExpandedArt::None;
             ShowWindow(hwnd_, SW_HIDE);
         }
     }
@@ -239,7 +245,7 @@ private:
     Tab tab_ = Tab::Saves;
     std::string filter_ = "All";  // All | Favorites | Manual | GtaAuto | ModAuto
     bool show_metadata_ = false;
-    bool hero_prefer_official_art_ = false;
+    ExpandedArt expanded_art_ = ExpandedArt::None;
     bool history_show_deleted_ = false;
 
     std::vector<savemgr::SaveRecord> records_;
@@ -311,9 +317,9 @@ private:
         hwnd_ = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_APPWINDOW,
             L"GTA6SaveMgrNativeOverlayV4",
-            L"GTA 6 Save Manager v4.0.0",
+            L"GTA 6 Save Manager v4.1.0",
             WS_POPUP,
-            100, 100, 1120, 700,
+            80, 60, 1340, 840,
             nullptr, nullptr, hInst_, this);
     }
 
@@ -411,6 +417,26 @@ private:
             prefer_official);
     }
 
+    mission_art::SplitArt SplitArtForRecord(const savemgr::SaveRecord& r) const {
+        std::string mtitle = r.info.chapter_or_mission.empty() ? r.display_name : r.info.chapter_or_mission;
+        mgr_.EnsureOfficialMissionArt(mtitle);
+        return mission_art::ResolveSplitArtwork(
+            mgr_.ThumbnailsDir(),
+            r.id,
+            mgr_.MissionArtDir(),
+            mtitle,
+            r.info.progress_flags_hex);
+    }
+
+    static std::string ExtractCoordsOnly(const std::string& loc) {
+        auto p = loc.find('(');
+        auto q = loc.find(')');
+        if (p != std::string::npos && q != std::string::npos && q > p + 1) {
+            return loc.substr(p + 1, q - p - 1);
+        }
+        return "";
+    }
+
     void PaintMain(HDC screenDc) {
         RECT cr{};
         GetClientRect(hwnd_, &cr);
@@ -444,7 +470,7 @@ private:
                 lx += 40;
             }
             DrawTextUtf8(hdc, "Save Manager", {lx, 12, lx + 140, 36}, T_PRIMARY, f_title_);
-            DrawTextUtf8(hdc, "v4.0  •  " + mgr_.RunnerName(), {lx, 35, lx + 190, 52}, T_MUTED, f_small_);
+            DrawTextUtf8(hdc, "v4.1  •  " + mgr_.RunnerName(), {lx, 35, lx + 210, 52}, T_MUTED, f_small_);
 
             // 4 Clean Center Navigation Tabs with crisp underline indicator
             struct NavItem { Tab t; const char* id; const char* lbl; const char* tip; };
@@ -526,6 +552,11 @@ private:
             DrawTextUtf8(hdc, foot, {20, H - 28, W - 20, H - 2},
                          !active_tooltip_.empty() ? T_ACCENT : T_MUTED, f_small_);
 
+            // ---- Click-to-Expand Artwork Lightbox Modal (renders on top; blocks background clicks) ----
+            if (expanded_art_ != ExpandedArt::None) {
+                PaintLightbox(g, hdc, W, H);
+            }
+
             // Crisp outer 1px rounded frame
             Gdiplus::GraphicsPath frame;
             mission_art::AddRoundedRectPath(frame, Gdiplus::RectF(0.5f, 0.5f, (float)W - 1.0f, (float)H - 1.0f), 10.0f);
@@ -540,7 +571,7 @@ private:
 
     // ==================== TAB 1: SAVES ====================
     void PaintSaves(Gdiplus::Graphics& g, HDC hdc, RECT area) {
-        int leftW = (area.right - area.left) * 43 / 100;
+        int leftW = (area.right - area.left) * 41 / 100;
         RECT left{area.left, area.top, area.left + leftW - 10, area.bottom};
         RECT right{area.left + leftW + 6, area.top, area.right, area.bottom};
 
@@ -597,7 +628,7 @@ private:
         // Visual Save Cards List
         auto items = FilteredRecords();
         int y = left.top + 42;
-        int rowH = 76;
+        int rowH = 78;
         int gap = 8;
         int visibleRows = std::max(1, (int)(left.bottom - y) / (rowH + gap));
         scroll_offset_ = std::clamp(scroll_offset_, 0, std::max(0, (int)items.size() - visibleRows));
@@ -626,14 +657,14 @@ private:
                                                  1.5f, C_ACCENT());
                 }
 
-                // 108x60 rounded mission thumbnail
-                RECT thumbRc{card.left + 10, card.top + 8, card.left + 118, card.bottom - 8};
-                auto art = ArtForRecord(r);
+                // 114x62 rounded thumbnail — ALWAYS prefers In-Game Capture as primary list visual
+                RECT thumbRc{card.left + 10, card.top + 8, card.left + 124, card.bottom - 8};
+                auto art = ArtForRecord(r, false);
                 mission_art::DrawMissionArtClipped(
                     g, img_cache_, thumbRc, 7.0f, art,
                     r.info.in_game_location,
                     r.info.in_game_clock.empty() ? r.info.wanted_status : r.info.in_game_clock,
-                    true);
+                    true, r.info.in_game_weather);
                 // Quiet region micro-badge inside bottom of thumb if using procedural backdrop
                 if (art.path.empty()) {
                     std::string reg = mission_art::ExtractRegionName(r.info.in_game_location);
@@ -658,12 +689,12 @@ private:
                               r.info.completion_pct,
                               r.info.has_money ? asav::FormatMoney(r.info.money).c_str() : "—",
                               r.info.has_playtime ? ShortPlaytime(r.info.playtime_seconds).c_str() : "—");
-                DrawTextUtf8(hdc, stats, {tx, card.top + 31, card.right - 12, card.top + 50}, T_SECONDARY, f_small_);
+                DrawTextUtf8(hdc, stats, {tx, card.top + 32, card.right - 12, card.top + 51}, T_SECONDARY, f_small_);
 
                 // Line 3: Friendly date + location
                 std::string reg = mission_art::ExtractRegionName(r.info.in_game_location);
                 DrawTextUtf8(hdc, FriendlyDate(r.archived_at) + "   •   " + reg,
-                             {tx, card.top + 51, card.right - 12, card.top + 68}, T_MUTED, f_small_);
+                             {tx, card.top + 52, card.right - 12, card.top + 70}, T_MUTED, f_small_);
 
                 buttons_.push_back({card, "sel_" + r.id, "Select \"" + r.display_name + "\" to inspect or load."});
                 y += rowH + gap;
@@ -681,123 +712,170 @@ private:
             }
         }
 
-        // ---- Right Column: Visual Hero Save Inspector ----
+        // ---- Right Column: v4.1.0 Dual-Visual Inspector + Expanded Leonida Location Banner ----
         mission_art::FillRoundedRect(g, right, 12.0f, C_CARD(), C_HAIRLINE());
 
         savemgr::SaveRecord rec;
         if (!mgr_.GetRecordById(selected_id_, rec)) {
             DrawTextUtf8(hdc, "Select a save on the left", {right.left + 24, right.top + 36, right.right - 24, right.top + 64},
                          T_PRIMARY, f_title_);
-            DrawTextUtf8(hdc, "Your mission preview, stats, and quick load controls appear here.",
+            DrawTextUtf8(hdc, "Your mission art, in-game capture, stats, and Leonida atmosphere appear here.",
                          {right.left + 24, right.top + 68, right.right - 24, right.top + 94}, T_MUTED, f_body_);
             return;
         }
 
-        // 1. Mission Artwork Hero Banner (192px tall)
-        RECT hero{right.left + 12, right.top + 12, right.right - 12, right.top + 204};
-        auto art = ArtForRecord(rec, hero_prefer_official_art_);
-        mission_art::DrawMissionArtClipped(
-            g, img_cache_, hero, 10.0f, art,
-            rec.info.in_game_location,
-            rec.info.in_game_clock.empty() ? rec.info.wanted_status : rec.info.in_game_clock,
-            false);
-
-        // Smooth bottom gradient scrim for legible overlaid typography
-        {
-            Gdiplus::GraphicsState gs = g.Save();
-            Gdiplus::GraphicsPath clip;
-            mission_art::AddRoundedRectPath(clip, Gdiplus::RectF((float)hero.left, (float)hero.top,
-                                                                 (float)(hero.right - hero.left),
-                                                                 (float)(hero.bottom - hero.top)), 10.0f);
-            g.SetClip(&clip, Gdiplus::CombineModeIntersect);
-            Gdiplus::LinearGradientBrush scrim(
-                Gdiplus::PointF((float)hero.left, (float)hero.top + 40.0f),
-                Gdiplus::PointF((float)hero.left, (float)hero.bottom),
-                Gdiplus::Color(0, 17, 19, 24),
-                Gdiplus::Color(235, 17, 19, 24));
-            g.FillRectangle(&scrim, (float)hero.left, (float)hero.top + 40.0f,
-                            (float)(hero.right - hero.left), (float)(hero.bottom - hero.top - 40));
-            g.Restore(gs);
-        }
-
-        // Top-right quiet Verified badge (+ optional Official Art / In-Game Cap switcher when both exist!)
+        int rx = right.left + 16;
+        int rw = right.right - right.left - 32;
         bool verified = (rec.checksum_status == "Verified");
-        RECT verRc{hero.right - 92, hero.top + 12, hero.right - 12, hero.top + 36};
-        mission_art::FillRoundedRect(g, verRc, 12.0f, Gdiplus::Color(190, 17, 22, 30),
-                                     verified ? Gdiplus::Color(130, 34, 197, 94) : Gdiplus::Color(150, 239, 68, 68));
-        DrawTextUtf8(hdc, verified ? "✓ Verified" : "! Check", verRc,
-                     verified ? T_GREEN : T_RED, f_small_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-
-        if (art.has_live_capture && art.has_official_art) {
-            RECT swRc{verRc.left - 102, hero.top + 12, verRc.left - 8, hero.top + 36};
-            DrawPillBtn(g, hdc, swRc, "toggle_hero_art",
-                        art.showing_official ? "In-Game Cap" : "Official Art",
-                        art.showing_official
-                            ? "Switch hero preview back to your live captured in-game screenshot."
-                            : "Switch hero preview to GTA 6's official mission still from ttdb_ui.ttpf.",
-                        Gdiplus::Color(200, 17, 22, 30), Gdiplus::Color(230, 30, 42, 58),
-                        T_ACCENT, Gdiplus::Color(130, 56, 189, 248), 12.0f, f_badge_);
-        }
-
-        // Top-left obvious Origin Tag (+ Protected pill if favorited)
         auto recOrig = savemgr::ClassifySaveOrigin(rec);
         auto recBadge = GetOriginBadge(recOrig);
-        int pillX = hero.left + 12;
-        int origW = (recOrig == savemgr::SaveOrigin::PreSwap) ? 132 : 118;
-        DrawOriginTag(g, hdc, {pillX, hero.top + 12, pillX + origW, hero.top + 36}, recOrig, true, true);
-        pillX += origW + 8;
-
-        if (rec.is_favorite) {
-            RECT favPill{pillX, hero.top + 12, pillX + 96, hero.top + 36};
-            mission_art::FillRoundedRect(g, favPill, 12.0f, Gdiplus::Color(210, 38, 28, 12),
-                                         Gdiplus::Color(160, 245, 158, 11));
-            DrawTextUtf8(hdc, "★ Protected", favPill, T_AMBER, f_badge_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        }
-
-        // Bottom-left Mission Name + Human Subtitle
         std::string regName = mission_art::ExtractRegionName(rec.info.in_game_location);
-        DrawTextUtf8(hdc, rec.display_name, {hero.left + 16, hero.bottom - 62, hero.right - 140, hero.bottom - 30},
-                     T_PRIMARY, f_hero_);
-        DrawTextUtf8(hdc, regName + "  •  " + savemgr::SaveOriginLabel(recOrig) + "  •  " + FriendlyDate(rec.archived_at),
-                     {hero.left + 16, hero.bottom - 28, hero.right - 140, hero.bottom - 10},
-                     T_SECONDARY, f_small_);
+        std::string clockRaw = rec.info.in_game_clock.empty() ? rec.info.wanted_status : rec.info.in_game_clock;
+        auto split = SplitArtForRecord(rec);
 
-        // Bottom-right Completion % + sleek progress bar
+        // 1. Clean Top Header Strip (Mission Title + Origin Pill + Protected Pill + Verified + Completion %)
+        int hy = right.top + 12;
+        DrawTextUtf8(hdc, rec.display_name, {rx, hy, rx + rw - 240, hy + 30}, T_PRIMARY, f_hero_);
+
+        // Right side of header: Verified pill + Completion % + progress bar
+        RECT verRc{rx + rw - 86, hy + 2, rx + rw, hy + 24};
+        mission_art::FillRoundedRect(g, verRc, 11.0f, Gdiplus::Color(180, 17, 22, 30),
+                                     verified ? Gdiplus::Color(135, 34, 197, 94) : Gdiplus::Color(150, 239, 68, 68));
+        DrawTextUtf8(hdc, verified ? "✓ Verified" : "! Check", verRc,
+                     verified ? T_GREEN : T_RED, f_badge_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
         char pctTxt[24];
         std::snprintf(pctTxt, sizeof(pctTxt), "%.2f%%", rec.info.completion_pct);
-        DrawTextUtf8(hdc, pctTxt, {hero.right - 126, hero.bottom - 48, hero.right - 16, hero.bottom - 24},
+        DrawTextUtf8(hdc, pctTxt, {rx + rw - 220, hy, rx + rw - 94, hy + 26},
                      T_PRIMARY, f_stat_, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-        RECT pbar{hero.right - 126, hero.bottom - 18, hero.right - 16, hero.bottom - 12};
-        mission_art::FillRoundedRect(g, pbar, 3.0f, Gdiplus::Color(140, 255, 255, 255));
+
+        RECT pbar{rx + rw - 220, hy + 34, rx + rw, hy + 40};
+        mission_art::FillRoundedRect(g, pbar, 3.0f, C_CARD_SUB());
         int pw = (int)((pbar.right - pbar.left) * std::clamp(rec.info.completion_pct, 0.0, 100.0) / 100.0);
         if (pw > 3) mission_art::FillRoundedRect(g, {pbar.left, pbar.top, pbar.left + pw, pbar.bottom}, 3.0f, C_ACCENT());
 
-        // 2. Clean Action Row
-        int rx = right.left + 16, rw = right.right - right.left - 32;
-        int ry = hero.bottom + 14;
+        // Sub-row under mission title: Origin Tag + optional Protected badge + Friendly Date
+        int pillX = rx;
+        int origW = (recOrig == savemgr::SaveOrigin::PreSwap) ? 128 : 114;
+        DrawOriginTag(g, hdc, {pillX, hy + 32, pillX + origW, hy + 53}, recOrig, true, false);
+        pillX += origW + 8;
+        if (rec.is_favorite) {
+            RECT favPill{pillX, hy + 32, pillX + 92, hy + 53};
+            mission_art::FillRoundedRect(g, favPill, 10.5f, Gdiplus::Color(46, 245, 158, 11),
+                                         Gdiplus::Color(150, 245, 158, 11));
+            DrawTextUtf8(hdc, "★ Protected", favPill, T_AMBER, f_badge_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            pillX += 100;
+        }
+        DrawTextUtf8(hdc, "Saved " + FriendlyDate(rec.archived_at),
+                     {pillX + 2, hy + 32, rx + rw - 230, hy + 53}, T_MUTED, f_small_);
 
-        DrawPillBtn(g, hdc, {rx, ry, rx + 126, ry + 36}, "load_sel", "Load Save",
+        // 2. Side-by-Side Dual Visual Artwork Cards (Mission Art + In-Game Capture — both clickable to expand!)
+        int artY = hy + 62;
+        int artH = 190;
+        int cardW = (rw - 12) / 2;
+        RECT missionRc{rx, artY, rx + cardW, artY + artH};
+        RECT capRc{rx + cardW + 12, artY, rx + rw, artY + artH};
+
+        auto draw_art_panel = [&](RECT rc, const fs::path& img_path, const char* tag_lbl,
+                                  const std::string& caption_lbl, const char* empty_title,
+                                  const char* empty_sub, const std::string& btn_id,
+                                  const std::string& tip) {
+            bool has_img = !img_path.empty() && img_cache_.Get(img_path) != nullptr;
+            bool hov = (hovered_btn_ == btn_id);
+            mission_art::FillRoundedRect(g, rc, 10.0f, C_CARD_SUB());
+            if (has_img) {
+                mission_art::ResolvedArt ra{img_path, caption_lbl, false, false, false};
+                mission_art::DrawMissionArtClipped(g, img_cache_, rc, 10.0f, ra,
+                                                   rec.info.in_game_location, clockRaw, false, rec.info.in_game_weather);
+                // Bottom subtle scrim for clean micro-caption
+                Gdiplus::GraphicsState gs = g.Save();
+                Gdiplus::GraphicsPath clip;
+                mission_art::AddRoundedRectPath(clip, Gdiplus::RectF((float)rc.left, (float)rc.top,
+                                                                     (float)(rc.right - rc.left),
+                                                                     (float)(rc.bottom - rc.top)), 10.0f);
+                g.SetClip(&clip, Gdiplus::CombineModeIntersect);
+                Gdiplus::LinearGradientBrush sc(
+                    Gdiplus::PointF((float)rc.left, (float)rc.bottom - 52.0f),
+                    Gdiplus::PointF((float)rc.left, (float)rc.bottom),
+                    Gdiplus::Color(0, 14, 17, 22),
+                    Gdiplus::Color(225, 14, 17, 22));
+                g.FillRectangle(&sc, (float)rc.left, (float)rc.bottom - 52.0f,
+                                (float)(rc.right - rc.left), 52.0f);
+                g.Restore(gs);
+                DrawTextUtf8(hdc, caption_lbl, {rc.left + 12, rc.bottom - 26, rc.right - 12, rc.bottom - 8},
+                             T_SECONDARY, f_small_);
+            } else {
+                DrawTextUtf8(hdc, empty_title, {rc.left + 16, rc.top + 74, rc.right - 16, rc.top + 98},
+                             T_SECONDARY, f_bold_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                DrawTextUtf8(hdc, empty_sub, {rc.left + 16, rc.top + 98, rc.right - 16, rc.top + 120},
+                             T_MUTED, f_small_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
+
+            // Top-left category pill
+            RECT tagRc{rc.left + 10, rc.top + 10, rc.left + 124, rc.top + 30};
+            mission_art::FillRoundedRect(g, tagRc, 10.0f, Gdiplus::Color(200, 14, 17, 24),
+                                         Gdiplus::Color(110, 148, 163, 184));
+            DrawTextUtf8(hdc, tag_lbl, tagRc, T_PRIMARY, f_badge_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+            // Top-right Expand chip (only when image exists)
+            if (has_img) {
+                RECT expRc{rc.right - 78, rc.top + 10, rc.right - 10, rc.top + 30};
+                mission_art::FillRoundedRect(g, expRc, 10.0f,
+                                             hov ? Gdiplus::Color(235, 22, 42, 62) : Gdiplus::Color(185, 14, 17, 24),
+                                             hov ? C_ACCENT() : Gdiplus::Color(110, 148, 163, 184));
+                DrawTextUtf8(hdc, "⤢ Expand", expRc, hov ? T_ACCENT : T_SECONDARY, f_badge_,
+                             DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                buttons_.push_back({rc, btn_id, tip});
+            }
+
+            // Crisp border (accent highlight on hover)
+            Gdiplus::GraphicsPath brd;
+            mission_art::AddRoundedRectPath(brd, Gdiplus::RectF((float)rc.left + 0.5f, (float)rc.top + 0.5f,
+                                                                (float)(rc.right - rc.left) - 1.0f,
+                                                                (float)(rc.bottom - rc.top) - 1.0f), 10.0f);
+            Gdiplus::Pen bp((has_img && hov) ? C_ACCENT() : C_HAIRLINE(), (has_img && hov) ? 1.6f : 1.0f);
+            g.DrawPath(&bp, &brd);
+        };
+
+        draw_art_panel(missionRc, split.mission_art_path, "MISSION ART",
+                       split.mission_art_source + "  •  " + rec.display_name,
+                       "No official mission art",
+                       "Use Save Metadata -> Set Mission Art...",
+                       "expand_mission_art",
+                       "Click to expand full-size Official Mission Artwork with caption.");
+
+        draw_art_panel(capRc, split.live_capture_path, "IN-GAME CAPTURE",
+                       "Captured live  •  " + FriendlyDate(rec.archived_at),
+                       "No in-game capture for this save",
+                       "Auto-captured when saving during live gameplay",
+                       "expand_live_cap",
+                       "Click to expand full-size In-Game Capture screenshot with caption.");
+
+        // 3. Clean Action Row
+        int ry = artY + artH + 14;
+
+        DrawPillBtn(g, hdc, {rx, ry, rx + 128, ry + 36}, "load_sel", "Load Save",
                     "Loads this save into GTA 6 (automatically backs up your current live save first).",
                     C_GREEN_BTN(), C_GREEN_HOV(), T_PRIMARY, Gdiplus::Color(0, 0, 0, 0), 8.0f, f_bold_);
 
-        DrawPillBtn(g, hdc, {rx + 134, ry, rx + 234, ry + 36}, "fav_sel",
+        DrawPillBtn(g, hdc, {rx + 136, ry, rx + 240, ry + 36}, "fav_sel",
                     rec.is_favorite ? "★ Favorited" : "☆ Favorite",
                     "Pin to top and lock against deletion or autosave rotation.",
                     rec.is_favorite ? Gdiplus::Color(44, 245, 158, 11) : C_CARD_SUB(), C_CARD_HOV(),
                     rec.is_favorite ? T_AMBER : T_SECONDARY, C_HAIRLINE(), 8.0f, f_bold_);
 
-        DrawPillBtn(g, hdc, {rx + 242, ry, rx + 324, ry + 36}, "cmp_sel",
+        DrawPillBtn(g, hdc, {rx + 248, ry, rx + 334, ry + 36}, "cmp_sel",
                     compare_id_ == rec.id ? "Comparing" : "Compare",
                     "Pin this save, then click another save to see the differences.",
                     compare_id_ == rec.id ? C_ACCENT_BG() : C_CARD_SUB(), C_CARD_HOV(),
                     compare_id_ == rec.id ? T_ACCENT : T_SECONDARY, C_HAIRLINE(), 8.0f, f_body_);
 
-        DrawPillBtn(g, hdc, {rx + 332, ry, rx + 398, ry + 36}, "del_sel", "Delete",
+        DrawPillBtn(g, hdc, {rx + 342, ry, rx + 412, ry + 36}, "del_sel", "Delete",
                     "Move to History -> Deleted Saves (recoverable anytime).",
                     C_CARD_SUB(), C_RED_HOV(), T_MUTED, C_HAIRLINE(), 8.0f, f_body_);
 
         // Right-aligned Progressive Disclosure Toggle ("Save Metadata ▾")
-        DrawPillBtn(g, hdc, {rx + rw - 134, ry, rx + rw, ry + 36}, "toggle_meta",
+        DrawPillBtn(g, hdc, {rx + rw - 142, ry, rx + rw, ry + 36}, "toggle_meta",
                     show_metadata_ ? "Overview ▴" : "Save Metadata ▾",
                     "Show or hide technical metadata (SHA-256 hash, save slot, coordinates, file size).",
                     show_metadata_ ? C_ACCENT_BG() : C_CARD_SUB(), C_CARD_HOV(),
@@ -806,18 +884,19 @@ private:
 
         ry += 48;
 
-        // 3A vs 3B: Progressive Disclosure Content
+        // 4A vs 4B: Progressive Disclosure Content
         if (!show_metadata_) {
-            // ---- Default Player-Friendly Overview ----
-            int kw = (rw - 10) / 2;
-            int kh = 68;
-            auto draw_stat = [&](int x, int y0, const char* label, const std::string& val,
-                                 const std::string& sub, COLORREF val_col) {
-                RECT tr{x, y0, x + kw, y0 + kh};
+            // ---- Row A: 3 Clean Player Stat Cards (MONEY | PLAYTIME | GARAGE & OUTFITS) ----
+            int gap3 = 10;
+            int w3 = (rw - gap3 * 2) / 3;
+            int kh = 72;
+            auto draw_stat3 = [&](int x, int y0, int w_box, const char* label, const std::string& val,
+                                  const std::string& sub, COLORREF val_col) {
+                RECT tr{x, y0, x + w_box, y0 + kh};
                 mission_art::FillRoundedRect(g, tr, 10.0f, C_CARD_SUB());
-                DrawTextUtf8(hdc, label, {x + 14, y0 + 8, x + kw - 12, y0 + 24}, T_MUTED, f_small_);
-                DrawTextUtf8(hdc, val, {x + 14, y0 + 23, x + kw - 12, y0 + 48}, val_col, f_stat_);
-                DrawTextUtf8(hdc, sub, {x + 14, y0 + 47, x + kw - 12, y0 + 64}, T_MUTED, f_small_);
+                DrawTextUtf8(hdc, label, {x + 14, y0 + 8, x + w_box - 12, y0 + 24}, T_MUTED, f_badge_);
+                DrawTextUtf8(hdc, val, {x + 14, y0 + 24, x + w_box - 12, y0 + 50}, val_col, f_stat_);
+                DrawTextUtf8(hdc, sub, {x + 14, y0 + 50, x + w_box - 12, y0 + 67}, T_MUTED, f_small_);
             };
 
             std::string moneySub = "Total balance";
@@ -825,60 +904,146 @@ private:
                 moneySub = "Pocket " + asav::FormatMoney(rec.info.money_pocket) +
                            "  •  Bank " + asav::FormatMoney(rec.info.money_bank);
             }
-            draw_stat(rx, ry, "MONEY",
-                      rec.info.has_money ? asav::FormatMoney(rec.info.money) : "Unavailable",
-                      moneySub, T_GREEN);
+            draw_stat3(rx, ry, w3, "MONEY",
+                       rec.info.has_money ? asav::FormatMoney(rec.info.money) : "Unavailable",
+                       moneySub, T_GREEN);
 
             std::string statusClean = rec.info.wanted_status.empty() ? "Free Roam" : rec.info.wanted_status;
-            // Strip raw "Clear (0*) | " prefix for cleaner display
             if (auto p = statusClean.find("| "); p != std::string::npos) statusClean = statusClean.substr(p + 2);
-            draw_stat(rx + kw + 10, ry, "PLAYTIME",
-                      rec.info.has_playtime ? ShortPlaytime(rec.info.playtime_seconds) : "Unavailable",
-                      statusClean, T_PRIMARY);
-
-            ry += kh + 10;
-
-            std::string clockSub = rec.info.in_game_clock.empty() ? "Leonida" : ("In-game clock " + rec.info.in_game_clock);
-            draw_stat(rx, ry, "LOCATION", regName, clockSub, T_ACCENT);
+            if (auto p = statusClean.find(" | Clock"); p != std::string::npos) statusClean = statusClean.substr(0, p);
+            draw_stat3(rx + w3 + gap3, ry, w3, "PLAYTIME",
+                       rec.info.has_playtime ? ShortPlaytime(rec.info.playtime_seconds) : "Unavailable",
+                       statusClean, T_PRIMARY);
 
             std::string vehCount = rec.info.garage_vehicles.empty()
                                        ? "No vehicles"
                                        : (std::to_string(rec.info.garage_vehicles.size()) + " Vehicles");
             std::string outfitSub = rec.info.outfit_loadout.empty() ? "Wardrobe synced" : rec.info.outfit_loadout;
             if (auto p = outfitSub.find(" ("); p != std::string::npos) outfitSub = outfitSub.substr(0, p);
-            draw_stat(rx + kw + 10, ry, "GARAGE & OUTFITS", vehCount, outfitSub, T_PRIMARY);
+            draw_stat3(rx + (w3 + gap3) * 2, ry, rw - (w3 + gap3) * 2, "GARAGE & OUTFITS",
+                       vehCount, outfitSub, T_PRIMARY);
 
-            ry += kh + 12;
+            ry += kh + 10;
 
-            // Owned Vehicles Strip
-            if (!rec.info.garage_vehicles.empty() && ry + 42 <= right.bottom - 44) {
+            // ---- Row B: Compact Owned Vehicles Strip ----
+            if (!rec.info.garage_vehicles.empty()) {
                 std::string vehs;
                 for (size_t i = 0; i < rec.info.garage_vehicles.size(); ++i) {
                     if (i) vehs += "  •  ";
                     vehs += rec.info.garage_vehicles[i];
                 }
-                RECT vrc{rx, ry, rx + rw, ry + 38};
+                RECT vrc{rx, ry, rx + rw, ry + 34};
                 mission_art::FillRoundedRect(g, vrc, 8.0f, C_CARD_SUB());
                 DrawTextUtf8(hdc, "Garage:  " + vehs, {vrc.left + 12, vrc.top, vrc.right - 12, vrc.bottom},
                              T_SECONDARY, f_small_);
-                ry += 46;
+                ry += 42;
             }
 
-            // Inline Compare Diff Card (only when pinned)
+            // ---- Optional Inline Compare Diff Card ----
             savemgr::SaveRecord cmp;
-            if (!compare_id_.empty() && compare_id_ != rec.id && mgr_.GetRecordById(compare_id_, cmp) &&
-                ry + 54 <= right.bottom - 38) {
-                RECT drc{rx, ry, rx + rw, ry + 52};
+            if (!compare_id_.empty() && compare_id_ != rec.id && mgr_.GetRecordById(compare_id_, cmp)) {
+                RECT drc{rx, ry, rx + rw, ry + 48};
                 mission_art::FillRoundedRect(g, drc, 9.0f, C_ACCENT_BG(), Gdiplus::Color(110, 56, 189, 248));
                 DrawTextUtf8(hdc, "Comparing against \"" + cmp.display_name + "\" (" + FriendlyDate(cmp.archived_at) + ")",
-                             {drc.left + 12, drc.top + 6, drc.right - 12, drc.top + 24}, T_ACCENT, f_small_);
+                             {drc.left + 12, drc.top + 5, drc.right - 12, drc.top + 22}, T_ACCENT, f_small_);
                 char dbuf[160];
                 std::snprintf(dbuf, sizeof(dbuf), "Progress %+.2f%%    •    Money %s    •    Playtime %+lldm",
                               rec.info.completion_pct - cmp.info.completion_pct,
                               asav::FormatMoney(rec.info.money - cmp.info.money).c_str(),
                               (long long)((rec.info.playtime_seconds - cmp.info.playtime_seconds) / 60));
-                DrawTextUtf8(hdc, dbuf, {drc.left + 12, drc.top + 25, drc.right - 12, drc.bottom - 6},
+                DrawTextUtf8(hdc, dbuf, {drc.left + 12, drc.top + 23, drc.right - 12, drc.bottom - 5},
                              T_PRIMARY, f_bold_);
+                ry += 56;
+            }
+
+            // ---- Row C: Expanded Bottom Location, In-Game Time & Weather Card with Leonida Region Backdrop ----
+            int locBottom = right.bottom - 32;
+            if (locBottom - ry >= 110) {
+                RECT locRc{rx, ry, rx + rw, locBottom};
+                bool locHov = (hovered_btn_ == "expand_location_art");
+                mission_art::DrawLeonidaBackdropClipped(
+                    g, locRc, 12.0f, rec.info.in_game_location, clockRaw, rec.info.in_game_weather, false);
+
+                // Smooth left + bottom dark readability scrim (leaves right skyline & palm art vivid!)
+                {
+                    Gdiplus::GraphicsState gs = g.Save();
+                    Gdiplus::GraphicsPath clip;
+                    mission_art::AddRoundedRectPath(clip, Gdiplus::RectF((float)locRc.left, (float)locRc.top,
+                                                                         (float)(locRc.right - locRc.left),
+                                                                         (float)(locRc.bottom - locRc.top)), 12.0f);
+                    g.SetClip(&clip, Gdiplus::CombineModeIntersect);
+                    Gdiplus::LinearGradientBrush vScrim(
+                        Gdiplus::PointF((float)locRc.left, (float)locRc.top + 24.0f),
+                        Gdiplus::PointF((float)locRc.left, (float)locRc.bottom),
+                        Gdiplus::Color(25, 12, 15, 22),
+                        Gdiplus::Color(225, 12, 15, 22));
+                    g.FillRectangle(&vScrim, (float)locRc.left, (float)locRc.top,
+                                    (float)(locRc.right - locRc.left), (float)(locRc.bottom - locRc.top));
+                    Gdiplus::LinearGradientBrush hScrim(
+                        Gdiplus::PointF((float)locRc.left, (float)locRc.top),
+                        Gdiplus::PointF((float)locRc.left + (float)(locRc.right - locRc.left) * 0.65f, (float)locRc.top),
+                        Gdiplus::Color(125, 12, 15, 22),
+                        Gdiplus::Color(0, 12, 15, 22));
+                    g.FillRectangle(&hScrim, (float)locRc.left, (float)locRc.top,
+                                    (float)(locRc.right - locRc.left) * 0.65f, (float)(locRc.bottom - locRc.top));
+                    g.Restore(gs);
+                }
+
+                // Top-left pill & top-right Expand chip
+                RECT ltag{locRc.left + 12, locRc.top + 12, locRc.left + 218, locRc.top + 32};
+                mission_art::FillRoundedRect(g, ltag, 10.0f, Gdiplus::Color(195, 14, 17, 24),
+                                             Gdiplus::Color(110, 148, 163, 184));
+                DrawTextUtf8(hdc, "LOCATION  •  TIME  •  WEATHER", ltag, T_PRIMARY, f_badge_,
+                             DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+                RECT lexp{locRc.right - 78, locRc.top + 12, locRc.right - 12, locRc.top + 32};
+                mission_art::FillRoundedRect(g, lexp, 10.0f,
+                                             locHov ? Gdiplus::Color(235, 22, 42, 62) : Gdiplus::Color(185, 14, 17, 24),
+                                             locHov ? C_ACCENT() : Gdiplus::Color(110, 148, 163, 184));
+                DrawTextUtf8(hdc, "⤢ Expand", lexp, locHov ? T_ACCENT : T_SECONDARY, f_badge_,
+                             DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+                // 3-Column Location / In-Game Time / Weather Readout along bottom of Leonida backdrop
+                int colW = (rw - 36) / 3;
+                int infoY = locRc.bottom - 72;
+                std::string coords = ExtractCoordsOnly(rec.info.in_game_location);
+                std::string timeVal = rec.info.in_game_clock.empty() ? "—" : mission_art::FormatClock12h(rec.info.in_game_clock);
+                std::string timeSub = mission_art::TimeOfDayPeriod(clockRaw);
+                if (!rec.info.in_game_date.empty()) timeSub += "  •  " + rec.info.in_game_date;
+                std::string weatherVal = rec.info.in_game_weather.empty() ? "Clear / Dynamic" : rec.info.in_game_weather;
+                std::string weatherSub = rec.info.in_game_weather.empty()
+                                             ? (mgr_.IsViseInstalled() ? "Captured live on next save" : "Leonida dynamic weather")
+                                             : "Recorded live in-game";
+
+                // Column 1: Location
+                DrawTextUtf8(hdc, "LOCATION", {locRc.left + 16, infoY, locRc.left + 16 + colW, infoY + 16}, T_MUTED, f_badge_);
+                DrawTextUtf8(hdc, regName, {locRc.left + 16, infoY + 16, locRc.left + 16 + colW, infoY + 42}, T_ACCENT, f_stat_);
+                DrawTextUtf8(hdc, coords.empty() ? "State of Leonida" : ("Coords " + coords),
+                             {locRc.left + 16, infoY + 43, locRc.left + 16 + colW, infoY + 60}, T_SECONDARY, f_small_);
+
+                // Column 2: In-Game Time
+                int c2x = locRc.left + 18 + colW;
+                DrawTextUtf8(hdc, "IN-GAME TIME", {c2x, infoY, c2x + colW, infoY + 16}, T_MUTED, f_badge_);
+                DrawTextUtf8(hdc, timeVal, {c2x, infoY + 16, c2x + colW, infoY + 42}, T_PRIMARY, f_stat_);
+                DrawTextUtf8(hdc, timeSub, {c2x, infoY + 43, c2x + colW, infoY + 60}, T_SECONDARY, f_small_);
+
+                // Column 3: Weather
+                int c3x = locRc.left + 20 + colW * 2;
+                DrawTextUtf8(hdc, "WEATHER", {c3x, infoY, locRc.right - 16, infoY + 16}, T_MUTED, f_badge_);
+                DrawTextUtf8(hdc, weatherVal, {c3x, infoY + 16, locRc.right - 16, infoY + 42},
+                             rec.info.in_game_weather.empty() ? T_SECONDARY : T_AMBER, f_stat_);
+                DrawTextUtf8(hdc, weatherSub, {c3x, infoY + 43, locRc.right - 16, infoY + 60}, T_MUTED, f_small_);
+
+                // Outer border
+                Gdiplus::GraphicsPath brd;
+                mission_art::AddRoundedRectPath(brd, Gdiplus::RectF((float)locRc.left + 0.5f, (float)locRc.top + 0.5f,
+                                                                    (float)(locRc.right - locRc.left) - 1.0f,
+                                                                    (float)(locRc.bottom - locRc.top) - 1.0f), 12.0f);
+                Gdiplus::Pen bp(locHov ? C_ACCENT() : C_HAIRLINE(), locHov ? 1.6f : 1.0f);
+                g.DrawPath(&bp, &brd);
+
+                buttons_.push_back({locRc, "expand_location_art",
+                                    "Click to expand full Leonida Region Backdrop with Location, Time & Weather details."});
             }
 
             // Quiet Live Status line at bottom of inspector
@@ -889,7 +1054,7 @@ private:
                 std::snprintf(lbuf, sizeof(lbuf), "Live in GTA 6: %s (%.1f%%)  •  %s",
                               lm.c_str(), ls.info.completion_pct,
                               ls.is_archived ? "Backed up" : "New save ready");
-                DrawTextUtf8(hdc, lbuf, {rx, right.bottom - 30, rx + rw, right.bottom - 10},
+                DrawTextUtf8(hdc, lbuf, {rx, right.bottom - 26, rx + rw, right.bottom - 8},
                              ls.is_archived ? T_MUTED : T_AMBER, f_small_);
             }
         } else {
@@ -900,8 +1065,8 @@ private:
 
             auto meta_row = [&](const char* k, const std::string& v, COLORREF vc = T_PRIMARY) {
                 if (my + 22 > mbox.bottom - 8) return;
-                DrawTextUtf8(hdc, k, {mx, my, mx + 138, my + 20}, T_MUTED, f_small_);
-                DrawTextUtf8(hdc, v, {mx + 142, my, mx + mw, my + 20}, vc, f_small_);
+                DrawTextUtf8(hdc, k, {mx, my, mx + 148, my + 20}, T_MUTED, f_small_);
+                DrawTextUtf8(hdc, v, {mx + 152, my, mx + mw, my + 20}, vc, f_small_);
                 my += 23;
             };
 
@@ -914,7 +1079,16 @@ private:
                                       savemgr::FormatBytes(rec.info.uncompressed_size) + " uncompressed");
             meta_row("Saved (UTC):", rec.info.save_timestamp.empty() ? rec.archived_at : rec.info.save_timestamp);
             meta_row("Exact Coordinates:", rec.info.in_game_location.empty() ? "Unavailable" : rec.info.in_game_location);
-            meta_row("Artwork Source:", art.source_label + (art.path.empty() ? "" : (" (" + art.path.filename().string() + ")")));
+            meta_row("In-Game Time / Weather:",
+                     (rec.info.in_game_clock.empty() ? "—" : (mission_art::FormatClock12h(rec.info.in_game_clock) + " (" + mission_art::TimeOfDayPeriod(clockRaw) + ")")) +
+                     (rec.info.in_game_date.empty() ? "" : ("  •  " + rec.info.in_game_date)) +
+                     "  •  " + (rec.info.in_game_weather.empty() ? "Dynamic" : rec.info.in_game_weather));
+            meta_row("Mission Art:", split.has_mission_art()
+                                         ? (split.mission_art_source + " (" + split.mission_art_path.filename().string() + ")")
+                                         : "Unavailable");
+            meta_row("In-Game Capture:", split.has_live_capture()
+                                             ? split.live_capture_path.filename().string()
+                                             : "None for this save");
             if (rec.info.kills > 0) meta_row("Total Kills:", std::to_string(rec.info.kills));
             if (!rec.notes.empty()) meta_row("Notes:", rec.notes);
 
@@ -930,6 +1104,149 @@ private:
                         "Open mission_art folder to manage custom mission images.",
                         C_CARD_SUB(), C_CARD_HOV(), T_SECONDARY, C_HAIRLINE(), 8.0f, f_small_);
         }
+    }
+
+    // ==================== EXPANDED ARTWORK LIGHTBOX MODAL ====================
+    void PaintLightbox(Gdiplus::Graphics& g, HDC hdc, int W, int H) {
+        savemgr::SaveRecord rec;
+        if (!mgr_.GetRecordById(selected_id_, rec)) {
+            expanded_art_ = ExpandedArt::None;
+            return;
+        }
+        auto split = SplitArtForRecord(rec);
+        std::string regName = mission_art::ExtractRegionName(rec.info.in_game_location);
+        std::string clockRaw = rec.info.in_game_clock.empty() ? rec.info.wanted_status : rec.info.in_game_clock;
+        std::string coords = ExtractCoordsOnly(rec.info.in_game_location);
+
+        // Replace hit list so clicks only interact with the lightbox (no background click-through)
+        buttons_.clear();
+
+        // Dimmed backdrop covering entire window (clicking outside modal minimizes)
+        Gdiplus::SolidBrush dimBr(Gdiplus::Color(224, 9, 11, 16));
+        g.FillRectangle(&dimBr, 0, 0, W, H);
+        buttons_.push_back({{0, 0, W, H}, "close_lightbox", "Click outside or press Esc to minimize preview."});
+
+        int padX = std::max(36, W / 16);
+        int padY = std::max(28, H / 16);
+        RECT modal{padX, padY, W - padX, H - padY};
+        mission_art::FillRoundedRect(g, modal, 14.0f, C_HEADER(), Gdiplus::Color(150, 56, 189, 248), 1.2f);
+        // Swallow clicks inside modal body so only explicit buttons / outside backdrop minimize
+        buttons_.push_back({modal, "lightbox_noop", ""});
+
+        // Header Bar (54px)
+        int hx = modal.left + 20;
+        int hy = modal.top + 12;
+        const char* pillLbl = "OFFICIAL MISSION ART";
+        COLORREF pillCol = T_ACCENT;
+        Gdiplus::Color pillBg = C_ACCENT_BG();
+        Gdiplus::Color pillBdr(140, 56, 189, 248);
+        if (expanded_art_ == ExpandedArt::LiveCapture) {
+            pillLbl = "IN-GAME CAPTURE";
+            pillCol = T_GREEN;
+            pillBg = Gdiplus::Color(40, 34, 197, 94);
+            pillBdr = Gdiplus::Color(145, 34, 197, 94);
+        } else if (expanded_art_ == ExpandedArt::LocationBackdrop) {
+            pillLbl = "LEONIDA REGION BACKDROP";
+            pillCol = T_AMBER;
+            pillBg = Gdiplus::Color(44, 245, 158, 11);
+            pillBdr = Gdiplus::Color(150, 245, 158, 11);
+        }
+
+        RECT pRc{hx, hy + 2, hx + 186, hy + 28};
+        mission_art::FillRoundedRect(g, pRc, 13.0f, pillBg, pillBdr);
+        DrawTextUtf8(hdc, pillLbl, pRc, pillCol, f_badge_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        DrawTextUtf8(hdc, rec.display_name, {pRc.right + 14, hy, modal.right - 410, hy + 30}, T_PRIMARY, f_title_);
+
+        // Right side of modal header: quick view switcher pills + prominent Minimize button
+        int bx = modal.right - 20;
+        RECT minRc{bx - 114, hy, bx, hy + 32};
+        DrawPillBtn(g, hdc, minRc, "close_lightbox", "− Minimize",
+                    "Return to Save Manager (Esc).",
+                    C_CARD_SUB(), C_CARD_HOV(), T_PRIMARY, C_HAIRLINE(), 8.0f, f_bold_);
+        bx = minRc.left - 12;
+
+        // Switcher pills so user can flip directly between all available visuals while expanded
+        RECT swLoc{bx - 102, hy + 2, bx, hy + 30};
+        bool actLoc = (expanded_art_ == ExpandedArt::LocationBackdrop);
+        DrawPillBtn(g, hdc, swLoc, "expand_location_art", "Location Art",
+                    "View Leonida Region, Time & Weather backdrop.",
+                    actLoc ? C_ACCENT_BG() : C_CARD_SUB(), C_CARD_HOV(),
+                    actLoc ? T_ACCENT : T_SECONDARY,
+                    actLoc ? Gdiplus::Color(130, 56, 189, 248) : C_HAIRLINE(), 8.0f, f_small_);
+        bx = swLoc.left - 6;
+
+        if (split.has_live_capture()) {
+            RECT swCap{bx - 104, hy + 2, bx, hy + 30};
+            bool actCap = (expanded_art_ == ExpandedArt::LiveCapture);
+            DrawPillBtn(g, hdc, swCap, "expand_live_cap", "In-Game Cap",
+                        "View full-size captured in-game screenshot.",
+                        actCap ? C_ACCENT_BG() : C_CARD_SUB(), C_CARD_HOV(),
+                        actCap ? T_ACCENT : T_SECONDARY,
+                        actCap ? Gdiplus::Color(130, 56, 189, 248) : C_HAIRLINE(), 8.0f, f_small_);
+            bx = swCap.left - 6;
+        }
+        if (split.has_mission_art()) {
+            RECT swMis{bx - 96, hy + 2, bx, hy + 30};
+            bool actMis = (expanded_art_ == ExpandedArt::MissionArt);
+            DrawPillBtn(g, hdc, swMis, "expand_mission_art", "Mission Art",
+                        "View full-size Official GTA 6 Mission Artwork.",
+                        actMis ? C_ACCENT_BG() : C_CARD_SUB(), C_CARD_HOV(),
+                        actMis ? T_ACCENT : T_SECONDARY,
+                        actMis ? Gdiplus::Color(130, 56, 189, 248) : C_HAIRLINE(), 8.0f, f_small_);
+        }
+
+        // Large Enlarged Image Viewport
+        RECT imgRc{modal.left + 20, modal.top + 56, modal.right - 20, modal.bottom - 94};
+        mission_art::FillRoundedRect(g, imgRc, 10.0f, Gdiplus::Color(255, 11, 13, 18), C_HAIRLINE());
+
+        if (expanded_art_ == ExpandedArt::MissionArt) {
+            if (!mission_art::DrawImageContained(g, img_cache_, imgRc, 10.0f, split.mission_art_path)) {
+                DrawTextUtf8(hdc, "Mission artwork unavailable for this save.", imgRc, T_MUTED, f_title_,
+                             DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
+        } else if (expanded_art_ == ExpandedArt::LiveCapture) {
+            if (!mission_art::DrawImageContained(g, img_cache_, imgRc, 10.0f, split.live_capture_path)) {
+                DrawTextUtf8(hdc, "No in-game capture available for this save.", imgRc, T_MUTED, f_title_,
+                             DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
+        } else {
+            mission_art::DrawLeonidaBackdropClipped(
+                g, imgRc, 10.0f, rec.info.in_game_location, clockRaw, rec.info.in_game_weather, false);
+        }
+
+        // Rich Descriptive Caption Area at Bottom of Modal
+        RECT capBox{modal.left + 20, imgRc.bottom + 12, modal.right - 20, modal.bottom - 14};
+        mission_art::FillRoundedRect(g, capBox, 10.0f, C_CARD_SUB(), C_HAIRLINE());
+
+        std::string capTitle, capSub;
+        char pctStr[32];
+        std::snprintf(pctStr, sizeof(pctStr), "%.2f%%", rec.info.completion_pct);
+        if (expanded_art_ == ExpandedArt::MissionArt) {
+            capTitle = split.mission_art_source + "  —  " + rec.display_name + " (" + pctStr + " story completion)";
+            capSub = "What's shown: Official Rockstar GTA 6 mission still read directly from your local ttdb_ui.ttpf texture store  •  Saved " +
+                     FriendlyDate(rec.archived_at) + " in " + regName;
+        } else if (expanded_art_ == ExpandedArt::LiveCapture) {
+            capTitle = "Live In-Game Capture  —  " + rec.display_name + " (" + FriendlyDate(rec.archived_at) + ")";
+            capSub = "What's shown: Exact gameplay frame captured when this save was archived  •  " + regName +
+                     (rec.info.in_game_clock.empty() ? "" : ("  •  In-game time " + mission_art::FormatClock12h(rec.info.in_game_clock))) +
+                     (rec.info.has_money ? ("  •  " + asav::FormatMoney(rec.info.money)) : "");
+        } else {
+            std::string tDisp = rec.info.in_game_clock.empty() ? "Unknown time"
+                                                               : (mission_art::FormatClock12h(rec.info.in_game_clock) + " (" + mission_art::TimeOfDayPeriod(clockRaw) + ")");
+            std::string wDisp = rec.info.in_game_weather.empty() ? "Clear / Dynamic" : rec.info.in_game_weather;
+            capTitle = regName + "  —  Leonida Region & Atmosphere Preview";
+            capSub = "What's shown: Stylized " + regName + " backdrop matched to save time & weather  •  Time: " + tDisp +
+                     (rec.info.in_game_date.empty() ? "" : (", " + rec.info.in_game_date)) +
+                     "  •  Weather: " + wDisp +
+                     (coords.empty() ? "" : ("  •  Coords: " + coords));
+        }
+
+        DrawTextUtf8(hdc, capTitle, {capBox.left + 16, capBox.top + 10, capBox.right - 200, capBox.top + 34},
+                     T_PRIMARY, f_head_);
+        DrawTextUtf8(hdc, capSub, {capBox.left + 16, capBox.top + 36, capBox.right - 16, capBox.bottom - 8},
+                     T_SECONDARY, f_small_);
+        DrawTextUtf8(hdc, "Esc or Minimize to return", {capBox.right - 190, capBox.top + 12, capBox.right - 16, capBox.top + 32},
+                     T_MUTED, f_small_, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
     }
 
     // ==================== TAB 2: AUTOSAVE ====================
@@ -1299,7 +1616,7 @@ private:
                     "Open mission_art folder to view captured mission images or drop custom JPG/PNG art.", C_CARD_SUB(), C_CARD_HOV(), T_ACCENT, C_HAIRLINE(), 8.0f, f_small_);
 
         my += 48;
-        DrawTextUtf8(hdc, "GTA 6 Enhanced Save Manager v4.0.0  •  Native C++20 Single-File .ASI  •  MIT Open Source  •  github.com/Observe-1/gta6-auto-n-save-manager",
+        DrawTextUtf8(hdc, "GTA 6 Enhanced Save Manager v4.1.0  •  Native C++20 Single-File .ASI  •  MIT Open Source  •  github.com/Observe-1/gta6-auto-n-save-manager",
                      {x, my, x + cw, my + 22}, T_MUTED, f_small_);
     }
 
@@ -1332,14 +1649,18 @@ private:
             InvalidateRect(hwnd_, nullptr, FALSE);
             return;
         }
-        if (id == "tab_saves") { tab_ = Tab::Saves; RefreshData(); }
-        else if (id == "tab_auto") { tab_ = Tab::Autosave; }
-        else if (id == "tab_hist") { tab_ = Tab::History; RefreshData(); }
-        else if (id == "tab_cfg") { tab_ = Tab::Settings; RefreshData(); }
+        if (id == "tab_saves") { tab_ = Tab::Saves; expanded_art_ = ExpandedArt::None; RefreshData(); }
+        else if (id == "tab_auto") { tab_ = Tab::Autosave; expanded_art_ = ExpandedArt::None; }
+        else if (id == "tab_hist") { tab_ = Tab::History; expanded_art_ = ExpandedArt::None; RefreshData(); }
+        else if (id == "tab_cfg") { tab_ = Tab::Settings; expanded_art_ = ExpandedArt::None; RefreshData(); }
         else if (id == "hist_tl") { history_show_deleted_ = false; }
         else if (id == "hist_bin") { history_show_deleted_ = true; RefreshData(); }
         else if (id == "toggle_meta") { show_metadata_ = !show_metadata_; }
-        else if (id == "toggle_hero_art") { hero_prefer_official_art_ = !hero_prefer_official_art_; }
+        else if (id == "expand_mission_art") { expanded_art_ = ExpandedArt::MissionArt; }
+        else if (id == "expand_live_cap") { expanded_art_ = ExpandedArt::LiveCapture; }
+        else if (id == "expand_location_art") { expanded_art_ = ExpandedArt::LocationBackdrop; }
+        else if (id == "close_lightbox") { expanded_art_ = ExpandedArt::None; }
+        else if (id == "lightbox_noop") { return; }
         else if (id == "cfg_pick_game") {
             std::string picked = BrowseForFolder(hwnd_, L"Select your GTA 6 install folder (containing game\\data\\ttdb\\ui\\ttdb_ui.ttpf)");
             if (!picked.empty()) {
@@ -1392,6 +1713,7 @@ private:
             scroll_offset_ = 0;
         } else if (id.rfind("sel_", 0) == 0) {
             selected_id_ = id.substr(4);
+            expanded_art_ = ExpandedArt::None;
         } else if (id == "sync_now") {
             int n = mgr_.SyncLiveSaves(false);
             status_banner_ = n > 0 ? ("Synced " + std::to_string(n) + " new save(s).") : "All saves are up to date.";
@@ -1534,7 +1856,15 @@ private:
                 return 0;
             }
             case WM_KEYDOWN:
-                if (wp == VK_ESCAPE) { self->ToggleVisible(); return 0; }
+                if (wp == VK_ESCAPE) {
+                    if (self->expanded_art_ != ExpandedArt::None) {
+                        self->expanded_art_ = ExpandedArt::None;
+                        InvalidateRect(h, nullptr, FALSE);
+                    } else {
+                        self->ToggleVisible();
+                    }
+                    return 0;
+                }
                 break;
             case WM_TIMER:
                 if (wp == 2) {

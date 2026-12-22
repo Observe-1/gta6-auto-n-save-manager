@@ -80,6 +80,76 @@ struct ResolvedArt {
     bool showing_official = false;
 };
 
+struct SplitArt {
+    fs::path live_capture_path;
+    fs::path mission_art_path;
+    std::string mission_art_source = "Official GTA 6 Mission Art";
+    bool has_live_capture() const { return !live_capture_path.empty(); }
+    bool has_mission_art() const { return !mission_art_path.empty(); }
+};
+
+inline SplitArt ResolveSplitArtwork(
+    const fs::path& thumbnails_dir,
+    const std::string& record_id,
+    const fs::path& mission_art_dir,
+    const std::string& mission_title,
+    const std::string& progress_flags_hex) {
+    SplitArt out;
+    std::error_code ec;
+    const char* exts[] = {".jpg", ".jpeg", ".png", ".webp", ".bmp"};
+    std::string mslug = Slugify(mission_title);
+
+    // 1. Live in-game capture for this specific save
+    if (!thumbnails_dir.empty() && !record_id.empty()) {
+        for (const char* ext : exts) {
+            fs::path p = thumbnails_dir / (record_id + ext);
+            if (fs::is_regular_file(p, ec)) {
+                auto fsz = fs::file_size(p, ec);
+                if (!ec && (std::string(ext) != ".jpg" || fsz >= 8192 || fsz < 64)) {
+                    out.live_capture_path = p;
+                    break;
+                }
+            }
+        }
+    }
+
+    // 2. Mission art: Custom user-assigned override first, then Official GTA 6 ttdb_ui.ttpf still
+    if (!mission_art_dir.empty() && fs::is_directory(mission_art_dir, ec)) {
+        std::vector<std::pair<std::string, std::string>> candidates;
+        if (!progress_flags_hex.empty() && progress_flags_hex != "0x00000000") {
+            candidates.push_back({progress_flags_hex, "Custom Mission Art (ID)"});
+            std::string lower_pf = progress_flags_hex;
+            for (auto& c : lower_pf) c = (char)std::tolower((unsigned char)c);
+            candidates.push_back({lower_pf, "Custom Mission Art (ID)"});
+        }
+        if (!mslug.empty()) {
+            candidates.push_back({mslug, "Custom Mission Art"});
+        }
+        for (const auto& [stem, label] : candidates) {
+            for (const char* ext : exts) {
+                fs::path p = mission_art_dir / (stem + ext);
+                if (fs::is_regular_file(p, ec)) {
+                    auto fsz = fs::file_size(p, ec);
+                    if (!ec && (std::string(ext) != ".jpg" || fsz >= 8192 || fsz < 64)) {
+                        out.mission_art_path = p;
+                        out.mission_art_source = label;
+                        break;
+                    }
+                }
+            }
+            if (!out.mission_art_path.empty()) break;
+        }
+        if (out.mission_art_path.empty() && !mslug.empty()) {
+            fs::path p = mission_art_dir / ("official_" + mslug + ".jpg");
+            if (fs::is_regular_file(p, ec) && fs::file_size(p, ec) >= 8192) {
+                out.mission_art_path = p;
+                out.mission_art_source = "Official GTA 6 Mission Art";
+            }
+        }
+    }
+    return out;
+}
+
 inline ResolvedArt ResolveArtwork(
     const fs::path& thumbnails_dir,
     const std::string& record_id,
@@ -191,15 +261,48 @@ inline bool GetJpegEncoderClsid(CLSID* out_clsid) {
     return false;
 }
 
-// Safely captures a 480x270 JPEG thumbnail of the active game window (ONLY if the foreground
-// window belongs to the current game process and is NOT our own overlay window!).
+// Find the active game render window in our process (even when our overlay is currently focused,
+// such as when the user clicks "+ Save Now" inside the overlay!).
+inline HWND FindGameWindowForCapture(HWND overlay_hwnd) {
+    DWORD my_pid = GetCurrentProcessId();
+    HWND fg = GetForegroundWindow();
+    if (fg && fg != overlay_hwnd) {
+        DWORD fg_pid = 0;
+        GetWindowThreadProcessId(fg, &fg_pid);
+        if (fg_pid == my_pid) return fg;
+    }
+    struct Finder {
+        DWORD pid;
+        HWND skip;
+        HWND best = nullptr;
+        int64_t best_area = 0;
+    } ctx{my_pid, overlay_hwnd};
+
+    EnumWindows([](HWND h, LPARAM lp) -> BOOL {
+        auto* c = (Finder*)lp;
+        if (!h || h == c->skip || !IsWindowVisible(h)) return TRUE;
+        DWORD p = 0;
+        GetWindowThreadProcessId(h, &p);
+        if (p != c->pid) return TRUE;
+        if (GetWindowLongW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) return TRUE;
+        RECT r{};
+        if (!GetClientRect(h, &r)) return TRUE;
+        int64_t w = r.right - r.left, ht = r.bottom - r.top;
+        if (w >= 640 && ht >= 360 && w * ht > c->best_area) {
+            c->best = h;
+            c->best_area = w * ht;
+        }
+        return TRUE;
+    }, (LPARAM)&ctx);
+    return ctx.best;
+}
+
+// Safely captures a 640x360 JPEG thumbnail of the active game window (process-scoped; never
+// captures outside GTA 6). Works both during background autosaves and manual "+ Save Now".
 inline bool CaptureGameThumbnail(HWND overlay_hwnd, const fs::path& dst_jpg,
                                  const fs::path& mission_cache_jpg = fs::path()) {
-    HWND fg = GetForegroundWindow();
+    HWND fg = FindGameWindowForCapture(overlay_hwnd);
     if (!fg || fg == overlay_hwnd) return false;
-    DWORD fg_pid = 0;
-    GetWindowThreadProcessId(fg, &fg_pid);
-    if (fg_pid != GetCurrentProcessId()) return false;
 
     RECT wr{};
     if (!GetClientRect(fg, &wr)) return false;
@@ -259,7 +362,7 @@ inline bool CaptureGameThumbnail(HWND overlay_hwnd, const fs::path& dst_jpg,
                 bool is_rich_gameplay = (avg_luma > 20.0 && variance > 350.0 && !is_pause_purple);
 
                 if (is_rich_gameplay) {
-                    const int tw = 480, th = 270;
+                    const int tw = 640, th = 360;
                     Gdiplus::Bitmap scaled(tw, th, PixelFormat24bppRGB);
                     Gdiplus::Graphics g(&scaled);
                     g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
@@ -322,15 +425,51 @@ inline void FillRoundedRect(Gdiplus::Graphics& g, RECT rc, float radius,
     }
 }
 
-// Renders a curated, matte, atmospheric Leonida region backdrop tailored to Region + In-Game Clock
+// Helper: friendly time-of-day label ("Morning", "Afternoon", "Sunset", "Night", etc.)
+inline std::string TimeOfDayPeriod(const std::string& clock_str) {
+    int h = ParseClockHour(clock_str);
+    if (h >= 5 && h < 8) return "Dawn";
+    if (h >= 8 && h < 12) return "Morning";
+    if (h >= 12 && h < 17) return "Afternoon";
+    if (h >= 17 && h < 20) return "Sunset";
+    if (h >= 20 && h < 23) return "Evening";
+    return "Night";
+}
+
+// Formats "14:02" -> "2:02 PM", "08:34" -> "8:34 AM"
+inline std::string FormatClock12h(const std::string& clock_str) {
+    auto pos = clock_str.find(':');
+    if (pos == std::string::npos || pos < 2 || pos + 2 >= clock_str.size()) {
+        return clock_str.empty() ? "—" : clock_str;
+    }
+    int hh = (clock_str[pos - 2] - '0') * 10 + (clock_str[pos - 1] - '0');
+    int mm = (clock_str[pos + 1] - '0') * 10 + (clock_str[pos + 2] - '0');
+    if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return clock_str;
+    bool pm = (hh >= 12);
+    int h12 = hh % 12;
+    if (h12 == 0) h12 = 12;
+    char buf[24];
+    std::snprintf(buf, sizeof(buf), "%d:%02d %s", h12, mm, pm ? "PM" : "AM");
+    return buf;
+}
+
+// Renders a curated, matte, atmospheric Leonida region backdrop tailored to Region + In-Game Clock + Weather
 inline void PaintProceduralMissionArt(Gdiplus::Graphics& g, RECT rc,
                                       const std::string& location,
                                       const std::string& clock_str,
-                                      bool small_thumb) {
+                                      bool small_thumb,
+                                      const std::string& weather_str = "") {
     std::string region = ExtractRegionName(location);
     int hour = ParseClockHour(clock_str);
     bool is_night = (hour < 6 || hour >= 20);
     bool is_sunset = (hour >= 17 && hour < 20) || (hour >= 6 && hour < 8);
+
+    std::string wl = weather_str;
+    for (auto& c : wl) c = (char)std::tolower((unsigned char)c);
+    bool is_storm = (wl.find("thunder") != std::string::npos || wl.find("hurricane") != std::string::npos || wl.find("tropical") != std::string::npos);
+    bool is_rain  = is_storm || (wl.find("rain") != std::string::npos || wl.find("shower") != std::string::npos || wl.find("drizzle") != std::string::npos);
+    bool is_fog   = (wl.find("fog") != std::string::npos || wl.find("mist") != std::string::npos || wl.find("haze") != std::string::npos || wl.find("sand") != std::string::npos);
+    bool is_cloud = is_rain || (wl.find("cloud") != std::string::npos || wl.find("overcast") != std::string::npos);
 
     Gdiplus::Color top_col(255, 22, 34, 52);
     Gdiplus::Color bot_col(255, 16, 20, 28);
@@ -338,51 +477,61 @@ inline void PaintProceduralMissionArt(Gdiplus::Graphics& g, RECT rc,
 
     if (region == "Leonida Keys") {
         if (is_sunset) {
-            top_col = Gdiplus::Color(255, 58, 36, 56);
-            bot_col = Gdiplus::Color(255, 18, 38, 48);
-            glow_col = Gdiplus::Color(95, 249, 115, 130);
+            top_col = Gdiplus::Color(255, 68, 38, 60);
+            bot_col = Gdiplus::Color(255, 18, 42, 54);
+            glow_col = Gdiplus::Color(115, 251, 136, 120);
         } else if (is_night) {
-            top_col = Gdiplus::Color(255, 13, 28, 44);
-            bot_col = Gdiplus::Color(255, 11, 18, 28);
-            glow_col = Gdiplus::Color(70, 20, 184, 166);
+            top_col = Gdiplus::Color(255, 12, 26, 46);
+            bot_col = Gdiplus::Color(255, 10, 18, 28);
+            glow_col = Gdiplus::Color(85, 20, 184, 166);
         } else {
-            top_col = Gdiplus::Color(255, 18, 56, 72);
-            bot_col = Gdiplus::Color(255, 16, 26, 36);
-            glow_col = Gdiplus::Color(80, 45, 212, 191);
+            top_col = Gdiplus::Color(255, 20, 68, 92);
+            bot_col = Gdiplus::Color(255, 16, 30, 42);
+            glow_col = Gdiplus::Color(100, 45, 212, 191);
         }
     } else if (region == "Vice City") {
         if (is_night) {
-            top_col = Gdiplus::Color(255, 32, 22, 54);
+            top_col = Gdiplus::Color(255, 36, 22, 60);
             bot_col = Gdiplus::Color(255, 15, 20, 34);
-            glow_col = Gdiplus::Color(95, 236, 72, 153);
+            glow_col = Gdiplus::Color(110, 236, 72, 153);
         } else {
-            top_col = Gdiplus::Color(255, 48, 30, 62);
-            bot_col = Gdiplus::Color(255, 18, 28, 46);
-            glow_col = Gdiplus::Color(85, 56, 189, 248);
+            top_col = Gdiplus::Color(255, 56, 32, 70);
+            bot_col = Gdiplus::Color(255, 18, 30, 48);
+            glow_col = Gdiplus::Color(95, 56, 189, 248);
         }
     } else if (region == "Port Gellhorn") {
-        top_col = Gdiplus::Color(255, 52, 38, 28);
+        top_col = Gdiplus::Color(255, 58, 42, 30);
         bot_col = Gdiplus::Color(255, 20, 22, 28);
-        glow_col = Gdiplus::Color(80, 245, 158, 11);
+        glow_col = Gdiplus::Color(90, 245, 158, 11);
     } else if (region == "North Leonida" || region == "West Leonida") {
-        top_col = Gdiplus::Color(255, 22, 44, 38);
+        top_col = Gdiplus::Color(255, 22, 48, 40);
         bot_col = Gdiplus::Color(255, 15, 20, 26);
-        glow_col = Gdiplus::Color(70, 34, 197, 94);
+        glow_col = Gdiplus::Color(85, 34, 197, 94);
+    }
+
+    if (is_storm) {
+        top_col = Gdiplus::Color(255, 24, 28, 42);
+        bot_col = Gdiplus::Color(255, 14, 17, 24);
+        glow_col = Gdiplus::Color(95, 129, 140, 248);
+    } else if (is_rain) {
+        top_col = Gdiplus::Color(255, 26, 36, 50);
+        bot_col = Gdiplus::Color(255, 15, 20, 28);
+        glow_col = Gdiplus::Color(70, 96, 165, 250);
     }
 
     Gdiplus::RectF rf((float)rc.left, (float)rc.top,
                       (float)(rc.right - rc.left), (float)(rc.bottom - rc.top));
     Gdiplus::LinearGradientBrush bg(
         Gdiplus::PointF(rf.X, rf.Y),
-        Gdiplus::PointF(rf.X + rf.Width * 0.6f, rf.Y + rf.Height),
+        Gdiplus::PointF(rf.X + rf.Width * 0.5f, rf.Y + rf.Height),
         top_col, bot_col);
     g.FillRectangle(&bg, rf);
 
-    // Subtle atmospheric sun/horizon glow
+    // Subtle atmospheric sun/moon/horizon glow
     Gdiplus::GraphicsPath glowPath;
-    float gx = rf.X + rf.Width * 0.72f;
-    float gy = rf.Y + rf.Height * 0.32f;
-    float gr = rf.Height * 0.85f;
+    float gx = rf.X + rf.Width * 0.74f;
+    float gy = rf.Y + rf.Height * (is_sunset ? 0.46f : 0.30f);
+    float gr = rf.Height * 0.90f;
     glowPath.AddEllipse(gx - gr, gy - gr, gr * 2.0f, gr * 2.0f);
     Gdiplus::PathGradientBrush pgb(&glowPath);
     pgb.SetCenterColor(glow_col);
@@ -391,20 +540,49 @@ inline void PaintProceduralMissionArt(Gdiplus::Graphics& g, RECT rc,
     pgb.SetSurroundColors(&trans, &cnt);
     g.FillPath(&pgb, &glowPath);
 
+    // Crisp sun / crescent moon orb + stars when clear/partly cloudy
+    if (!small_thumb && !is_storm && !is_rain) {
+        if (is_night) {
+            Gdiplus::SolidBrush starBr(Gdiplus::Color(120, 226, 232, 240));
+            const float sx[] = {0.14f, 0.24f, 0.36f, 0.48f, 0.58f, 0.65f, 0.88f, 0.92f};
+            const float sy[] = {0.16f, 0.28f, 0.12f, 0.22f, 0.15f, 0.30f, 0.14f, 0.26f};
+            for (int i = 0; i < 8; ++i) {
+                g.FillEllipse(&starBr, rf.X + rf.Width * sx[i], rf.Y + rf.Height * sy[i], 2.2f, 2.2f);
+            }
+            float mr = std::max(8.0f, rf.Height * 0.085f);
+            Gdiplus::SolidBrush moonBr(Gdiplus::Color(185, 226, 232, 240));
+            g.FillEllipse(&moonBr, gx - mr, gy - mr, mr * 2.0f, mr * 2.0f);
+        } else if (!is_fog) {
+            float sr = std::max(9.0f, rf.Height * (is_sunset ? 0.11f : 0.085f));
+            Gdiplus::SolidBrush sunBr(is_sunset ? Gdiplus::Color(185, 253, 186, 116)
+                                                : Gdiplus::Color(150, 254, 249, 195));
+            g.FillEllipse(&sunBr, gx - sr, gy - sr, sr * 2.0f, sr * 2.0f);
+        }
+    }
+
+    // Soft layered clouds for cloudy / overcast / rainy / stormy skies
+    if (!small_thumb && (is_cloud || is_fog)) {
+        Gdiplus::SolidBrush cbr(is_storm ? Gdiplus::Color(70, 148, 163, 184)
+                                         : Gdiplus::Color(46, 226, 232, 240));
+        g.FillEllipse(&cbr, rf.X + rf.Width * 0.46f, rf.Y + rf.Height * 0.10f, rf.Width * 0.26f, rf.Height * 0.22f);
+        g.FillEllipse(&cbr, rf.X + rf.Width * 0.56f, rf.Y + rf.Height * 0.05f, rf.Width * 0.22f, rf.Height * 0.24f);
+        g.FillEllipse(&cbr, rf.X + rf.Width * 0.68f, rf.Y + rf.Height * 0.14f, rf.Width * 0.24f, rf.Height * 0.20f);
+    }
+
     // Subtle horizon skyline / coastal hills + palm silhouette
-    Gdiplus::SolidBrush sil(Gdiplus::Color(155, 10, 14, 22));
+    Gdiplus::SolidBrush sil(Gdiplus::Color(170, 10, 14, 22));
     float baseY = rf.Y + rf.Height;
-    float horY = rf.Y + rf.Height * (small_thumb ? 0.66f : 0.62f);
+    float horY = rf.Y + rf.Height * (small_thumb ? 0.66f : 0.60f);
 
     // Subtle ocean water shimmer bands for coastal regions
     if (region == "Leonida Keys" || region == "Vice City") {
         Gdiplus::LinearGradientBrush water(
             Gdiplus::PointF(rf.X, horY),
             Gdiplus::PointF(rf.X, baseY),
-            Gdiplus::Color(90, glow_col.GetR(), glow_col.GetG(), glow_col.GetB()),
-            Gdiplus::Color(190, 12, 16, 24));
+            Gdiplus::Color(100, glow_col.GetR(), glow_col.GetG(), glow_col.GetB()),
+            Gdiplus::Color(200, 12, 16, 24));
         g.FillRectangle(&water, rf.X, horY, rf.Width, baseY - horY);
-        Gdiplus::Pen shimPen(Gdiplus::Color(55, 255, 255, 255), small_thumb ? 1.0f : 1.5f);
+        Gdiplus::Pen shimPen(Gdiplus::Color(60, 255, 255, 255), small_thumb ? 1.0f : 1.5f);
         for (int s = 1; s <= 4; ++s) {
             float sy = horY + (baseY - horY) * (0.18f * s);
             float sw_line = rf.Width * (0.28f - 0.04f * s);
@@ -434,9 +612,9 @@ inline void PaintProceduralMissionArt(Gdiplus::Graphics& g, RECT rc,
 
     // Stylized palm tree silhouette on right for Leonida Keys / Vice City / Central Leonida
     if (!small_thumb || region == "Leonida Keys" || region == "Vice City") {
-        float px = rf.X + rf.Width * 0.84f;
-        float py_top = rf.Y + rf.Height * 0.28f;
-        Gdiplus::Pen trunkPen(Gdiplus::Color(185, 9, 12, 18), small_thumb ? 2.2f : 5.0f);
+        float px = rf.X + rf.Width * 0.86f;
+        float py_top = rf.Y + rf.Height * 0.24f;
+        Gdiplus::Pen trunkPen(Gdiplus::Color(195, 9, 12, 18), small_thumb ? 2.2f : 5.0f);
         trunkPen.SetStartCap(Gdiplus::LineCapRound);
         trunkPen.SetEndCap(Gdiplus::LineCapRound);
         g.DrawBezier(&trunkPen,
@@ -444,9 +622,9 @@ inline void PaintProceduralMissionArt(Gdiplus::Graphics& g, RECT rc,
                      px + rf.Width * 0.02f, horY,
                      px - rf.Width * 0.01f, py_top + rf.Height * 0.18f,
                      px, py_top);
-        Gdiplus::Pen frondPen(Gdiplus::Color(175, 9, 12, 18), small_thumb ? 1.5f : 3.2f);
+        Gdiplus::Pen frondPen(Gdiplus::Color(185, 9, 12, 18), small_thumb ? 1.5f : 3.2f);
         frondPen.SetEndCap(Gdiplus::LineCapRound);
-        float fl = rf.Height * (small_thumb ? 0.24f : 0.22f);
+        float fl = rf.Height * (small_thumb ? 0.24f : 0.24f);
         const float dx[] = {-1.0f, -0.75f, -0.35f, 0.35f, 0.80f, 1.05f};
         const float dy[] = { 0.18f, -0.25f, -0.45f, -0.42f, -0.18f, 0.24f};
         for (int f = 0; f < 6; ++f) {
@@ -456,6 +634,31 @@ inline void PaintProceduralMissionArt(Gdiplus::Graphics& g, RECT rc,
                          px + dx[f] * fl * 0.85f, py_top + dy[f] * fl * 0.85f,
                          px + dx[f] * fl, py_top + dy[f] * fl + fl * 0.22f);
         }
+    }
+
+    // Dynamic weather atmospheric overlays (rain streaks, lightning glint, or fog mist)
+    if (!small_thumb && is_rain) {
+        Gdiplus::Pen rainPen(Gdiplus::Color(70, 186, 230, 253), 1.2f);
+        for (int r = 0; r < 18; ++r) {
+            float rx = rf.X + rf.Width * (0.06f + 0.052f * r);
+            float ry = rf.Y + rf.Height * (0.10f + 0.18f * (r % 4));
+            g.DrawLine(&rainPen, rx, ry, rx - 8.0f, ry + 22.0f);
+        }
+    }
+    if (!small_thumb && is_storm) {
+        Gdiplus::Pen boltPen(Gdiplus::Color(165, 224, 242, 254), 2.0f);
+        float bx = rf.X + rf.Width * 0.68f, by = rf.Y + rf.Height * 0.16f;
+        g.DrawLine(&boltPen, bx, by, bx - 7.0f, by + 18.0f);
+        g.DrawLine(&boltPen, bx - 7.0f, by + 18.0f, bx + 2.0f, by + 18.0f);
+        g.DrawLine(&boltPen, bx + 2.0f, by + 18.0f, bx - 6.0f, by + 38.0f);
+    }
+    if (!small_thumb && is_fog) {
+        Gdiplus::LinearGradientBrush fogBr(
+            Gdiplus::PointF(rf.X, horY - rf.Height * 0.15f),
+            Gdiplus::PointF(rf.X, baseY),
+            Gdiplus::Color(55, 203, 213, 225),
+            Gdiplus::Color(15, 203, 213, 225));
+        g.FillRectangle(&fogBr, rf.X, horY - rf.Height * 0.15f, rf.Width, baseY - (horY - rf.Height * 0.15f));
     }
 }
 
@@ -483,7 +686,7 @@ private:
     std::unordered_map<std::string, std::unique_ptr<Gdiplus::Bitmap>> cache_;
 };
 
-// Draw either a cached bitmap (center-cropped 16:9 cover fit) OR procedural Leonida art clipped to rounded rect
+// Draw either a cached bitmap (center-cropped cover fit) OR procedural Leonida art clipped to rounded rect
 inline void DrawMissionArtClipped(
     Gdiplus::Graphics& g,
     ImageCache& cache,
@@ -492,7 +695,8 @@ inline void DrawMissionArtClipped(
     const ResolvedArt& art,
     const std::string& location,
     const std::string& clock_str,
-    bool small_thumb) {
+    bool small_thumb,
+    const std::string& weather_str = "") {
     Gdiplus::GraphicsState st = g.Save();
     Gdiplus::GraphicsPath clip;
     AddRoundedRectPath(clip, Gdiplus::RectF((float)rc.left, (float)rc.top,
@@ -514,9 +718,49 @@ inline void DrawMissionArtClipped(
         g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
         g.DrawImage(bmp, Gdiplus::RectF(dx, dy, drawW, drawH));
     } else {
-        PaintProceduralMissionArt(g, rc, location, clock_str, small_thumb);
+        PaintProceduralMissionArt(g, rc, location, clock_str, small_thumb, weather_str);
     }
 
+    g.Restore(st);
+}
+
+// Draw a cached bitmap with aspect-ratio-preserving CONTAIN fit (for full-view expanded Lightbox!)
+inline bool DrawImageContained(Gdiplus::Graphics& g, ImageCache& cache, RECT rc, float radius, const fs::path& p) {
+    Gdiplus::Bitmap* bmp = cache.Get(p);
+    if (!bmp || bmp->GetWidth() == 0 || bmp->GetHeight() == 0) return false;
+    Gdiplus::GraphicsState st = g.Save();
+    Gdiplus::GraphicsPath clip;
+    AddRoundedRectPath(clip, Gdiplus::RectF((float)rc.left, (float)rc.top,
+                                            (float)(rc.right - rc.left),
+                                            (float)(rc.bottom - rc.top)), radius);
+    g.SetClip(&clip, Gdiplus::CombineModeIntersect);
+    float dstW = (float)(rc.right - rc.left);
+    float dstH = (float)(rc.bottom - rc.top);
+    float srcW = (float)bmp->GetWidth();
+    float srcH = (float)bmp->GetHeight();
+    float scale = std::min(dstW / srcW, dstH / srcH);
+    float drawW = srcW * scale;
+    float drawH = srcH * scale;
+    float dx = (float)rc.left + (dstW - drawW) * 0.5f;
+    float dy = (float)rc.top + (dstH - drawH) * 0.5f;
+    g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+    g.DrawImage(bmp, Gdiplus::RectF(dx, dy, drawW, drawH));
+    g.Restore(st);
+    return true;
+}
+
+// Draw procedural Leonida Region + Time + Weather backdrop clipped cleanly to a rounded rect
+inline void DrawLeonidaBackdropClipped(
+    Gdiplus::Graphics& g, RECT rc, float radius,
+    const std::string& location, const std::string& clock_str,
+    const std::string& weather_str, bool small_thumb = false) {
+    Gdiplus::GraphicsState st = g.Save();
+    Gdiplus::GraphicsPath clip;
+    AddRoundedRectPath(clip, Gdiplus::RectF((float)rc.left, (float)rc.top,
+                                            (float)(rc.right - rc.left),
+                                            (float)(rc.bottom - rc.top)), radius);
+    g.SetClip(&clip, Gdiplus::CombineModeIntersect);
+    PaintProceduralMissionArt(g, rc, location, clock_str, small_thumb, weather_str);
     g.Restore(st);
 }
 

@@ -27,7 +27,7 @@ namespace fs = std::filesystem;
 
 namespace savemgr {
 
-inline const char* kAppVersion = "4.0.0";
+inline const char* kAppVersion = "4.1.0";
 
 inline std::string Trim(std::string s) {
     auto is_ws = [](unsigned char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
@@ -1380,10 +1380,19 @@ private:
         fs::path lib = scripts / "lib";
         fs::create_directories(lib, ec);
         fs::path script_file = scripts / "gta6_save_manager_autosave.luau";
-        if (!fs::is_regular_file(script_file, ec)) {
-            std::ofstream f(script_file);
+        bool needs_write = !fs::is_regular_file(script_file, ec);
+        if (!needs_write) {
+            std::ifstream cf(script_file);
+            std::stringstream css;
+            css << cf.rdbuf();
+            if (css.str().find("live_weather_hash") == std::string::npos) {
+                needs_write = true;
+            }
+        }
+        if (needs_write) {
+            std::ofstream f(script_file, std::ios::trunc);
             if (f) {
-                f << "-- GTA 6 Enhanced Save Manager v" << kAppVersion << " - 100% Silent Native Autosave (VISE Luau)\n"
+                f << "-- GTA 6 Enhanced Save Manager v" << kAppVersion << " - 100% Silent Native Autosave + Live Weather (VISE Luau)\n"
                   << "-- Calls GTA VI native MISC::_REQUEST_AUTO_SAVE on the game script tick thread.\n"
                   << "-- Zero pause menu, zero keyboard inputs, works while moving/driving/in combat.\n"
                   << "local cfg_ok, cfg = pcall(require, \"save_mgr_cfg\")\n"
@@ -1393,8 +1402,22 @@ private:
                   << "local last_handled_nonce = tonumber(vise.storage.get(\"last_handled_nonce\")) or 0\n"
                   << "local pending_request = (type(cfg.request_nonce) == \"number\" and cfg.request_nonce > last_handled_nonce)\n"
                   << "local elapsed_sec = 0.0\n"
+                  << "local weather_elapsed = 0.0\n"
+                  << "local last_weather_hash = tonumber(vise.storage.get(\"live_weather_hash\")) or 0\n"
+                  << "local function poll_live_weather()\n"
+                  << "    if not vise.native.available() then return end\n"
+                  << "    local ok_w, wh = pcall(vise.native.call, \"MISC::GET_PREV_WEATHER_TYPE_HASH_NAME\", \"->i\")\n"
+                  << "    if ok_w and type(wh) == \"number\" and wh ~= 0 then\n"
+                  << "        if wh < 0 then wh = wh + 4294967296 end\n"
+                  << "        if wh ~= last_weather_hash then\n"
+                  << "            last_weather_hash = wh\n"
+                  << "            vise.storage.set(\"live_weather_hash\", wh)\n"
+                  << "        end\n"
+                  << "    end\n"
+                  << "end\n"
                   << "local function try_silent_autosave(reason: string)\n"
                   << "    if not vise.native.available() then return false end\n"
+                  << "    poll_live_weather()\n"
                   << "    local ok_p, in_p = pcall(vise.native.call, \"MISC::_IS_SAVE_IN_PROGRESS\", \"->b\")\n"
                   << "    if ok_p and in_p then return false end\n"
                   << "    local ok_q, is_q = pcall(vise.native.call, \"MISC::_IS_AUTO_SAVE_PENDING\", \"->b\")\n"
@@ -1407,6 +1430,12 @@ private:
                   << "    return false\n"
                   << "end\n"
                   << "vise.on_tick(function(dt: number)\n"
+                  << "    local step = dt or 0.016\n"
+                  << "    weather_elapsed = weather_elapsed + step\n"
+                  << "    if weather_elapsed >= 3.0 then\n"
+                  << "        weather_elapsed = 0.0\n"
+                  << "        poll_live_weather()\n"
+                  << "    end\n"
                   << "    if pending_request then\n"
                   << "        if try_silent_autosave(\"manager_trigger\") then\n"
                   << "            pending_request = false\n"
@@ -1417,7 +1446,7 @@ private:
                   << "        return\n"
                   << "    end\n"
                   << "    if cfg.enabled then\n"
-                  << "        elapsed_sec = elapsed_sec + (dt or 0.016)\n"
+                  << "        elapsed_sec = elapsed_sec + step\n"
                   << "        local target_sec = (tonumber(cfg.interval_ms) or 300000) / 1000.0\n"
                   << "        if elapsed_sec >= target_sec then\n"
                   << "            if try_silent_autosave(\"timed_interval\") then\n"
@@ -1426,7 +1455,7 @@ private:
                   << "        end\n"
                   << "    end\n"
                   << "end)\n"
-                  << "vise.log(string.format(\"GTA6SaveManager: VISE silent autosave ready (enabled=%s, interval_ms=%d, nonce=%d)\",\n"
+                  << "vise.log(string.format(\"GTA6SaveManager: VISE silent autosave v" << kAppVersion << " ready (enabled=%s, interval_ms=%d, nonce=%d)\",\n"
                   << "    tostring(cfg.enabled), tonumber(cfg.interval_ms) or 300000, tonumber(cfg.request_nonce) or 0))\n";
             }
         }
@@ -1456,6 +1485,30 @@ private:
         if (fs::is_regular_file(script_file, ec)) {
             fs::last_write_time(script_file, fs::file_time_type::clock::now(), ec);
         }
+    }
+
+    std::string ReadLiveViseWeatherUnlocked() const {
+        std::error_code ec;
+        fs::path scripts = scripts_dir_;
+        if (!settings_.custom_scripts_dir.empty()) scripts = fs::path(settings_.custom_scripts_dir);
+        else if (scripts.empty()) {
+            fs::path rd = settings_.custom_runner_dir.empty() ? runner_dir_ : fs::path(settings_.custom_runner_dir);
+            if (!rd.empty()) scripts = rd / "scripts";
+        }
+        if (scripts.empty()) return "";
+        fs::path data_json = scripts / ".data" / "gta6_save_manager_autosave.json";
+        if (!fs::is_regular_file(data_json, ec)) return "";
+        std::ifstream f(data_json);
+        if (!f) return "";
+        std::stringstream ss;
+        ss << f.rdbuf();
+        json_mini::Value root;
+        if (!json_mini::Parse(ss.str(), root) || !root.is_object()) return "";
+        if (auto* v = root.get("live_weather_hash")) {
+            uint32_t wh = (uint32_t)(v->as_int() & 0xFFFFFFFFLL);
+            return asav::ResolveWeatherHash(wh);
+        }
+        return "";
     }
 
     bool ArchiveSlotInternal(const LiveSlotSummary& ls, const std::string& category,
@@ -1505,6 +1558,9 @@ private:
         rec.archived_at = NowIsoUtc();
         rec.notes = note;
         rec.info = ls.info;
+        if (rec.info.in_game_weather.empty()) {
+            rec.info.in_game_weather = ReadLiveViseWeatherUnlocked();
+        }
 
         std::string base_title = !ls.info.chapter_or_mission.empty() ? ls.info.chapter_or_mission : ls.sarc_name;
         rec.display_name = base_title;
@@ -1702,6 +1758,8 @@ private:
             inf.obj["playtime_seconds"] = V::Int(r.info.playtime_seconds);
             inf.obj["kills"] = V::Int(r.info.kills);
             inf.obj["in_game_clock"] = V::String(r.info.in_game_clock);
+            inf.obj["in_game_date"] = V::String(r.info.in_game_date);
+            inf.obj["in_game_weather"] = V::String(r.info.in_game_weather);
             inf.obj["in_game_location"] = V::String(r.info.in_game_location);
             inf.obj["wanted_status"] = V::String(r.info.wanted_status);
             inf.obj["outfit_loadout"] = V::String(r.info.outfit_loadout);
@@ -1800,6 +1858,8 @@ private:
                     if (auto* v = inf->get("playtime_seconds")) r.info.playtime_seconds = v->as_int();
                     if (auto* v = inf->get("kills")) r.info.kills = v->as_int();
                     if (auto* v = inf->get("in_game_clock")) r.info.in_game_clock = v->as_string();
+                    if (auto* v = inf->get("in_game_date")) r.info.in_game_date = v->as_string();
+                    if (auto* v = inf->get("in_game_weather")) r.info.in_game_weather = v->as_string();
                     if (auto* v = inf->get("in_game_location")) r.info.in_game_location = v->as_string();
                     if (auto* v = inf->get("wanted_status")) r.info.wanted_status = v->as_string();
                     if (auto* v = inf->get("outfit_loadout")) r.info.outfit_loadout = v->as_string();

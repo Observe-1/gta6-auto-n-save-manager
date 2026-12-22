@@ -1,10 +1,26 @@
 ====================================================================
-  GTA 6 ENHANCED SAVE MANAGER v4.0.0 — NATIVE SINGLE-FILE .ASI MOD
+  GTA 6 ENHANCED SAVE MANAGER v4.1.0 — NATIVE SINGLE-FILE .ASI MOD
 ====================================================================
 
 ONE ~1.1 MB NATIVE C++20 .ASI FILE. ZERO PYTHON. ZERO SETUP.
 
-NEW IN v4.0.0
+NEW IN v4.1.0
+-------------
+- Expanded spacious window (1340x840, auto-fitted to monitor) with a
+  dual visual showcase for every selected save:
+  * In-Game Capture is primary in the save list so every slot is
+    instantly recognizable at a glance.
+  * Selected save shows BOTH Official GTA 6 Mission Art (left) and
+    In-Game Capture (right) side by side.
+  * Click Mission Art, In-Game Capture, or the Leonida Location Banner
+    to expand full-size with a descriptive caption, quick view switcher,
+    and a Minimize button (Esc minimizes preview first).
+- Expanded Bottom Location, In-Game Time & Weather Banner: displays
+  Leonida region, 12-hour in-game time + date, and weather (with live
+  VISE weather capture across 168 GTA 6 weather types) over the curated
+  Leonida Region Backdrop artwork.
+
+ALSO INCLUDED FROM v4.0.0
 -------------
 - Modern matte dark GDI+ interface with 4 clean tabs (Saves, Autosave,
   History, Settings) and an uncluttered visual save browser.

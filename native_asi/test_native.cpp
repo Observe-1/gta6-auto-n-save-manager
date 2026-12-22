@@ -386,6 +386,43 @@ int main() {
         }
     }
 
+    // 10. v4.1.0 Split Artwork (Mission Art + Live Capture independently), Weather Hash & Clock helpers
+    {
+        fs::path s_thumbs = tmp / "v41_thumbs";
+        fs::path s_art = tmp / "v41_art";
+        fs::create_directories(s_thumbs, ec);
+        fs::create_directories(s_art, ec);
+
+        // Write a 12 KB mock live capture + 12 KB official mission art
+        std::string mock_jpg(12288, 'X');
+        { std::ofstream f(s_thumbs / "slot_001.jpg", std::ios::binary); f.write(mock_jpg.data(), (std::streamsize)mock_jpg.size()); }
+        { std::ofstream f(s_art / "official_down_to_earth.jpg", std::ios::binary); f.write(mock_jpg.data(), (std::streamsize)mock_jpg.size()); }
+
+        // List primary art prefers In-Game Capture first
+        auto list_art = mission_art::ResolveArtwork(s_thumbs, "slot_001", s_art, "Down to Earth", "0x184C8E00", "Leonida Keys", false);
+        assert(list_art.path.filename() == "slot_001.jpg");
+        assert(list_art.has_live_capture && list_art.has_official_art);
+
+        // Expanded view gets BOTH images simultaneously
+        auto split = mission_art::ResolveSplitArtwork(s_thumbs, "slot_001", s_art, "Down to Earth", "0x184C8E00");
+        assert(split.has_live_capture() && split.live_capture_path.filename() == "slot_001.jpg");
+        assert(split.has_mission_art() && split.mission_art_path.filename() == "official_down_to_earth.jpg");
+
+        // Weather hash lookup & clock formatting
+        assert(asav::ResolveWeatherHash(asav::Joaat("AM_Sunny")) == "Sunny");
+        assert(asav::ResolveWeatherHash(asav::Joaat("AM_Thunder_Storm_Su")) == "Thunderstorm");
+        assert(asav::ResolveWeatherHash(asav::Joaat("AM_Hurricane")) == "Hurricane");
+        assert(asav::ResolveWeatherHash(asav::Joaat("AM_Fog_W")) == "Foggy");
+        assert(mission_art::FormatClock12h("08:34") == "8:34 AM");
+        assert(mission_art::FormatClock12h("14:02") == "2:02 PM");
+        assert(mission_art::FormatClock12h("00:15") == "12:15 AM");
+        assert(mission_art::TimeOfDayPeriod("10:32") == "Morning");
+        assert(mission_art::TimeOfDayPeriod("18:45") == "Sunset");
+        assert(mission_art::TimeOfDayPeriod("23:10") == "Night");
+        assert(std::string(savemgr::kAppVersion) == "4.1.0");
+        std::printf("[PASS] v4.1.0 Split artwork, GTA 6 weather hash resolver & 12h clock helpers!\n");
+    }
+
     fs::remove_all(tmp, ec);
     std::printf("ALL_NATIVE_ASI_TESTS_PASSED\n");
     return 0;
