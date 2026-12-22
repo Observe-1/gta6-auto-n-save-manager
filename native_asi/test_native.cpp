@@ -472,10 +472,19 @@ int main() {
         assert(fs::equivalent(xr_mgr.RunnerDir(), fake_vodka));
         assert(fs::equivalent(xr_mgr.SaveRoot(), fake_vodka_saves));
 
-        // TriggerSilentAutosaveNow MUST write inline CFG_REQUEST_NONCE & ~= directly into VODKA's watched .luau!
-        xr_mgr.TriggerSilentAutosaveNow(false);
+        // Cold start MUST write nonce=0 (never replay stale nonces on game launch)
         fs::path vscript = fake_vodka / "scripts" / "gta6_save_manager_autosave.luau";
         assert(fs::is_regular_file(vscript));
+        {
+            std::ifstream sf0(vscript);
+            std::stringstream sss0; sss0 << sf0.rdbuf();
+            assert(sss0.str().find("local CFG_REQUEST_NONCE = 0\n") != std::string::npos);
+            assert(sss0.str().find("\"->u32\"") != std::string::npos);
+            assert(sss0.str().find("timed_interval") == std::string::npos);
+        }
+
+        // TriggerSilentAutosaveNow MUST write inline CFG_REQUEST_NONCE & ~= directly into VODKA's watched .luau!
+        xr_mgr.TriggerSilentAutosaveNow(false);
         std::ifstream sf(vscript);
         std::stringstream sss;
         sss << sf.rdbuf();
@@ -483,9 +492,10 @@ int main() {
         assert(luau.find("local CFG_ENABLED = true") != std::string::npos);
         assert(luau.find("CFG_REQUEST_NONCE ~= last_handled_nonce") != std::string::npos);
         assert(luau.find("local CFG_REQUEST_NONCE = 0\n") == std::string::npos);
+        assert(luau.find("last_mod_save_nonce") != std::string::npos);
         // Must NOT have touched LarpMoreBetter's scripts!
         assert(!fs::exists(fake_lmb / "scripts" / "gta6_save_manager_autosave.luau"));
-        std::printf("[PASS] Cross-runner stale override guard + inline VISE Luau hot-reload!\n");
+        std::printf("[PASS] Cross-runner stale override guard + single-clock VISE receipt handshake!\n");
     }
 
     fs::remove_all(tmp, ec);

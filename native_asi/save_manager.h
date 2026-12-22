@@ -500,10 +500,10 @@ public:
         {
             std::lock_guard<std::mutex> lk(mtx_);
             settings_.autosave_enabled = enabled;
-            autosave_elapsed_sec_ = 0;
+            ResetAutosaveDeadlineLocked();
             SaveLibraryLocked();
         }
-        WriteViseConfig();
+        WriteViseConfig(0, "none");
     }
 
     void SetAutosaveInterval(int minutes) {
@@ -511,10 +511,10 @@ public:
         {
             std::lock_guard<std::mutex> lk(mtx_);
             settings_.autosave_interval_min = minutes;
-            autosave_elapsed_sec_ = 0;
+            ResetAutosaveDeadlineLocked();
             SaveLibraryLocked();
         }
-        WriteViseConfig();
+        WriteViseConfig(0, "none");
     }
 
     int SetAutosavePoolCap(int cap) {
@@ -568,9 +568,13 @@ public:
     int GetAutosaveRemainingSec() const {
         std::lock_guard<std::mutex> lk(mtx_);
         if (!settings_.autosave_enabled) return 0;
-        int total = settings_.autosave_interval_min * 60;
-        int rem = total - autosave_elapsed_sec_;
-        return rem > 0 ? rem : 0;
+        auto now = std::chrono::steady_clock::now();
+        if (autosave_next_fire_ == std::chrono::steady_clock::time_point{}) {
+            return settings_.autosave_interval_min * 60;
+        }
+        if (now >= autosave_next_fire_) return 0;
+        auto diff = std::chrono::duration_cast<std::chrono::seconds>(autosave_next_fire_ - now).count();
+        return (int)std::max<int64_t>(0, diff);
     }
 
     std::string GetAutosaveStatus() const {
@@ -1039,8 +1043,11 @@ public:
                 uint64_t now_ts = (uint64_t)std::time(nullptr);
                 next_nonce = std::max(settings_.vise_nonce + 1, now_ts);
                 settings_.vise_nonce = next_nonce;
-                mod_autosave_pending_until_ = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+                active_vise_nonce_ = next_nonce;
+                active_vise_is_manual_snap_ = manual_snapshot;
+                mod_autosave_pending_until_ = std::chrono::steady_clock::now() + std::chrono::seconds(90);
                 mod_autosave_is_manual_snap_ = manual_snapshot;
+                ResetAutosaveDeadlineLocked();
                 autosave_status_ = (manual_snapshot ? "Triggered VISE Save Now (" : "Triggered VISE Silent Save (") +
                                    NowIsoUtc().substr(11) + ")";
                 pending_toast_ = manual_snapshot
@@ -1048,7 +1055,7 @@ public:
                                      : "Silent Autosave triggered via VISE (_REQUEST_AUTO_SAVE)";
                 SaveLibraryLocked();
             }
-            WriteViseConfig();
+            WriteViseConfig(next_nonce, manual_snapshot ? "manual_snap" : "mod_auto");
             Log(std::string("Triggered VISE ") + (manual_snapshot ? "Save Now" : "Silent Autosave") +
                 " (nonce=" + std::to_string(next_nonce) + ") -> " + ScriptsDir().string());
         } else {
@@ -1057,6 +1064,7 @@ public:
                                   manual_snapshot ? "Snapshot" : "Mod Autosave",
                                   manual_snapshot ? "Manual" : "Mod Autosave");
             std::lock_guard<std::mutex> lk(mtx_);
+            ResetAutosaveDeadlineLocked();
             autosave_status_ = n > 0 ? ("Saved silently at " + NowIsoUtc().substr(11))
                                      : ("No new save data at " + NowIsoUtc().substr(11));
             if (n > 0 && settings_.show_toast_notifications) {
@@ -1067,6 +1075,10 @@ public:
 
     void StartBackgroundLoop() {
         if (running_.exchange(true)) return;
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            ResetAutosaveDeadlineLocked();
+        }
         bg_thread_ = std::thread([this]() {
             // Initial silent sync
             SyncLiveSaves(false);
@@ -1077,7 +1089,7 @@ public:
                 }
                 if (!running_.load()) break;
                 ++tick;
-                // Watch live saves every 2s
+                // Watch live saves every ~2s
                 if (tick % 2 == 0) {
                     int added = SyncLiveSaves(false);
                     if (added > 0) {
@@ -1087,24 +1099,25 @@ public:
                         }
                     }
                 }
-                // Silent timed autosave countdown (every 1s)
+                // Exact wall-clock silent timed autosave check (zero drift from Sleep/disk I/O!)
                 bool should_trigger = false;
                 {
                     std::lock_guard<std::mutex> lk(mtx_);
                     if (settings_.autosave_enabled) {
-                        ++autosave_elapsed_sec_;
-                        int target = settings_.autosave_interval_min * 60;
-                        if (autosave_elapsed_sec_ >= target) {
-                            autosave_elapsed_sec_ = 0;
+                        auto now = std::chrono::steady_clock::now();
+                        if (autosave_next_fire_ == std::chrono::steady_clock::time_point{}) {
+                            ResetAutosaveDeadlineLocked();
+                        } else if (now >= autosave_next_fire_) {
+                            ResetAutosaveDeadlineLocked();
                             should_trigger = true;
                         }
                     } else {
-                        autosave_elapsed_sec_ = 0;
+                        autosave_next_fire_ = std::chrono::steady_clock::time_point{};
                         autosave_status_ = "Disabled";
                     }
                 }
                 if (should_trigger) {
-                    TriggerSilentAutosaveNow();
+                    TriggerSilentAutosaveNow(false);
                 }
             }
         });
@@ -1147,32 +1160,75 @@ private:
     std::mutex log_mtx_;
     AppSettings settings_;
     std::vector<SaveRecord> records_;
-    int autosave_elapsed_sec_ = 0;
+    std::chrono::steady_clock::time_point autosave_next_fire_{};
     std::chrono::steady_clock::time_point mod_autosave_pending_until_{};
     bool mod_autosave_is_manual_snap_ = false;
+    uint64_t active_vise_nonce_ = 0;
+    bool active_vise_is_manual_snap_ = false;
+    uint64_t consumed_vise_nonce_ = 0;
     std::string autosave_status_ = "Disabled";
     std::string pending_toast_;
     std::atomic<bool> running_{false};
     std::thread bg_thread_;
 
+    void ResetAutosaveDeadlineLocked() {
+        if (settings_.autosave_enabled) {
+            int mins = std::clamp(settings_.autosave_interval_min, 1, 120);
+            autosave_next_fire_ = std::chrono::steady_clock::now() + std::chrono::minutes(mins);
+        } else {
+            autosave_next_fire_ = std::chrono::steady_clock::time_point{};
+        }
+    }
+
+    bool ReadViseSaveReceiptUnlocked(uint64_t& out_nonce, std::string& out_kind) const {
+        std::error_code ec;
+        fs::path scripts = scripts_dir_;
+        if (!settings_.custom_scripts_dir.empty()) scripts = fs::path(settings_.custom_scripts_dir);
+        else if (scripts.empty()) {
+            fs::path rd = (!settings_.custom_runner_dir.empty() && !custom_runner_bypassed_)
+                              ? fs::path(settings_.custom_runner_dir)
+                              : runner_dir_;
+            if (!rd.empty()) scripts = rd / "scripts";
+        }
+        if (scripts.empty()) return false;
+        fs::path data_json = scripts / ".data" / "gta6_save_manager_autosave.json";
+        if (!fs::is_regular_file(data_json, ec)) return false;
+        std::ifstream f(data_json);
+        if (!f) return false;
+        std::stringstream ss;
+        ss << f.rdbuf();
+        json_mini::Value root;
+        if (!json_mini::Parse(ss.str(), root) || !root.is_object()) return false;
+        if (auto* v = root.get("last_mod_save_nonce")) {
+            out_nonce = (uint64_t)std::max<int64_t>(0, v->as_int());
+            if (auto* k = root.get("last_mod_save_kind")) out_kind = k->as_string();
+            return out_nonce > 0;
+        }
+        return false;
+    }
+
     bool ConsumeModAutosavePending(bool& out_is_manual_snap) {
         std::lock_guard<std::mutex> lk(mtx_);
+        // 1. Direct deterministic VISE receipt check (works even if game was paused for minutes!)
+        uint64_t receipt_nonce = 0;
+        std::string receipt_kind;
+        if (ReadViseSaveReceiptUnlocked(receipt_nonce, receipt_kind) &&
+            receipt_nonce > 0 && receipt_nonce == active_vise_nonce_ &&
+            receipt_nonce != consumed_vise_nonce_) {
+            consumed_vise_nonce_ = receipt_nonce;
+            mod_autosave_pending_until_ = {};
+            out_is_manual_snap = (receipt_kind == "manual_snap") || active_vise_is_manual_snap_;
+            return true;
+        }
+        // 2. Fallback active pending window (for non-VISE or before VISE flushes storage JSON)
         auto now = std::chrono::steady_clock::now();
         if (mod_autosave_pending_until_ != std::chrono::steady_clock::time_point{} &&
             now <= mod_autosave_pending_until_) {
+            if (active_vise_nonce_ > 0) consumed_vise_nonce_ = active_vise_nonce_;
             out_is_manual_snap = mod_autosave_is_manual_snap_;
             mod_autosave_pending_until_ = {};
             mod_autosave_is_manual_snap_ = false;
             return true;
-        }
-        // Also catch cases where VISE Luau's own interval timer fires a few seconds ahead of C++
-        if (settings_.autosave_enabled && vise_installed_) {
-            int target = settings_.autosave_interval_min * 60;
-            if (autosave_elapsed_sec_ >= std::max(1, target - 8)) {
-                autosave_elapsed_sec_ = 0;
-                out_is_manual_snap = false;
-                return true;
-            }
         }
         return false;
     }
@@ -1459,12 +1515,15 @@ private:
     }
 
     void DeployViseLuauScript() {
-        WriteViseConfig();
+        // Cold startup NEVER replays a stale nonce from a previous session (nonce=0 until C++ triggers!)
+        WriteViseConfig(0, "none");
     }
 
     // Rewrites gta6_save_manager_autosave.luau directly with inline CFG_* constants so VISE's
     // enable_luau_watch is 100% guaranteed to detect content changes & reload without require() caching.
-    void WriteViseConfig() {
+    // Single source of truth: C++ steady_clock wall timer issues a unique nonce whenever a save is due,
+    // and Luau stamps last_mod_save_nonce + last_mod_save_kind back into .data JSON as a deterministic receipt.
+    void WriteViseConfig(uint64_t request_nonce = 0, const std::string& request_kind = "mod_auto") {
         std::error_code ec;
         fs::path scripts = ScriptsDir();
         if (scripts.empty() || !IsViseInstalled()) return;
@@ -1481,7 +1540,7 @@ private:
                   << "return {\n"
                   << "    enabled = " << (s.autosave_enabled ? "true" : "false") << ",\n"
                   << "    interval_ms = " << interval_ms << ",\n"
-                  << "    request_nonce = " << s.vise_nonce << ",\n"
+                  << "    request_nonce = " << request_nonce << ",\n"
                   << "}\n";
             }
         }
@@ -1493,19 +1552,22 @@ private:
             std::ofstream f(script_tmp, std::ios::binary | std::ios::trunc);
             if (f) {
                 f << "-- GTA 6 Enhanced Save Manager v" << kAppVersion << " - 100% Silent Native Autosave + Live Weather (VISE Luau)\n"
-                  << "-- Calls GTA VI native MISC::_REQUEST_AUTO_SAVE on the game script tick thread.\n"
+                  << "-- Driven deterministically by C++ wall-clock timer (zero FPS/dt drift, 100% accurate Mod vs GTA tagging).\n"
                   << "-- Zero pause menu, zero keyboard inputs, works while moving/driving/in combat.\n"
                   << "local CFG_ENABLED = " << (s.autosave_enabled ? "true" : "false") << "\n"
                   << "local CFG_INTERVAL_MS = " << interval_ms << "\n"
-                  << "local CFG_REQUEST_NONCE = " << s.vise_nonce << "\n"
+                  << "local CFG_REQUEST_NONCE = " << request_nonce << "\n"
+                  << "local CFG_REQUEST_KIND = \"" << request_kind << "\"\n"
                   << "local last_handled_nonce = tonumber(vise.storage.get(\"last_handled_nonce\")) or 0\n"
                   << "local pending_request = (CFG_REQUEST_NONCE > 0 and CFG_REQUEST_NONCE ~= last_handled_nonce)\n"
-                  << "local elapsed_sec = 0.0\n"
                   << "local weather_elapsed = 0.0\n"
                   << "local last_weather_hash = tonumber(vise.storage.get(\"live_weather_hash\")) or 0\n"
                   << "local function poll_live_weather()\n"
                   << "    if not vise.native.available() then return end\n"
-                  << "    local ok_w, wh = pcall(vise.native.call, \"MISC::GET_PREV_WEATHER_TYPE_HASH_NAME\", \"->i\")\n"
+                  << "    local ok_w, wh = pcall(vise.native.call, \"MISC::GET_PREV_WEATHER_TYPE_HASH_NAME\", \"->u32\")\n"
+                  << "    if not ok_w or type(wh) ~= \"number\" or wh == 0 then\n"
+                  << "        ok_w, wh = pcall(vise.native.call, \"MISC::GET_PREV_WEATHER_TYPE_HASH_NAME\", \"->i32\")\n"
+                  << "    end\n"
                   << "    if ok_w and type(wh) == \"number\" and wh ~= 0 then\n"
                   << "        if wh < 0 then wh = wh + 4294967296 end\n"
                   << "        if wh ~= last_weather_hash then\n"
@@ -1523,7 +1585,7 @@ private:
                   << "    if ok_q and is_q then return false end\n"
                   << "    local ok_r, res = pcall(vise.native.call, \"MISC::_REQUEST_AUTO_SAVE\", \"->b\")\n"
                   << "    if ok_r then\n"
-                  << "        vise.log(string.format(\"GTA6SaveManager: silent _REQUEST_AUTO_SAVE (%s) -> %s\", reason, tostring(res)))\n"
+                  << "        vise.log(string.format(\"GTA6SaveManager: silent _REQUEST_AUTO_SAVE (%s, nonce=%d) -> %s\", reason, CFG_REQUEST_NONCE, tostring(res)))\n"
                   << "        return true\n"
                   << "    end\n"
                   << "    return false\n"
@@ -1536,26 +1598,17 @@ private:
                   << "        poll_live_weather()\n"
                   << "    end\n"
                   << "    if pending_request then\n"
-                  << "        if try_silent_autosave(\"manager_trigger\") then\n"
+                  << "        if try_silent_autosave(CFG_REQUEST_KIND) then\n"
                   << "            pending_request = false\n"
-                  << "            elapsed_sec = 0.0\n"
                   << "            last_handled_nonce = CFG_REQUEST_NONCE\n"
                   << "            vise.storage.set(\"last_handled_nonce\", last_handled_nonce)\n"
-                  << "        end\n"
-                  << "        return\n"
-                  << "    end\n"
-                  << "    if CFG_ENABLED then\n"
-                  << "        elapsed_sec = elapsed_sec + step\n"
-                  << "        local target_sec = (CFG_INTERVAL_MS or 300000) / 1000.0\n"
-                  << "        if elapsed_sec >= target_sec then\n"
-                  << "            if try_silent_autosave(\"timed_interval\") then\n"
-                  << "                elapsed_sec = 0.0\n"
-                  << "            end\n"
+                  << "            vise.storage.set(\"last_mod_save_nonce\", last_handled_nonce)\n"
+                  << "            vise.storage.set(\"last_mod_save_kind\", CFG_REQUEST_KIND)\n"
                   << "        end\n"
                   << "    end\n"
                   << "end)\n"
-                  << "vise.log(string.format(\"GTA6SaveManager: VISE silent autosave v" << kAppVersion << " ready (enabled=%s, interval_ms=%d, nonce=%d, pending=%s)\",\n"
-                  << "    tostring(CFG_ENABLED), CFG_INTERVAL_MS, CFG_REQUEST_NONCE, tostring(pending_request)))\n";
+                  << "vise.log(string.format(\"GTA6SaveManager: VISE silent autosave v" << kAppVersion << " ready (enabled=%s, interval_ms=%d, nonce=%d, kind=%s, pending=%s)\",\n"
+                  << "    tostring(CFG_ENABLED), CFG_INTERVAL_MS, CFG_REQUEST_NONCE, CFG_REQUEST_KIND, tostring(pending_request)))\n";
             }
         }
         fs::rename(script_tmp, script_file, ec);

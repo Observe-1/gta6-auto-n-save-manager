@@ -52,7 +52,7 @@ DWORD WINAPI MainPluginThread(LPVOID) {
 
 // Exported clean diagnostic entrypoint for automated unit testing
 extern "C" __declspec(dllexport) int WINAPI GTA6SaveManager_GetVersion() {
-    return 40000;  // v4.0.0
+    return 40100;  // v4.1.0
 }
 
 BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID /*reserved*/) {
