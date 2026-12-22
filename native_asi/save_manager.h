@@ -27,7 +27,7 @@ namespace fs = std::filesystem;
 
 namespace savemgr {
 
-inline const char* kAppVersion = "4.1.0";
+inline const char* kAppVersion = "4.1.1";
 
 inline std::string Trim(std::string s) {
     auto is_ws = [](unsigned char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
@@ -386,6 +386,9 @@ public:
         std::lock_guard<std::mutex> lk(mtx_);
         return records_.size();
     }
+    uint64_t LibraryRevision() const {
+        return library_revision_.load();
+    }
     fs::path IniConfigPath() const {
         if (!ini_.loaded_from.empty()) return fs::path(ini_.loaded_from);
         return data_root_ / "GTA6SaveManager.ini";
@@ -674,14 +677,23 @@ public:
         for (const auto& ls : live) {
             // Only auto-archive Story Saves (skip profile/settings unless explicitly snapped)
             if (ls.info.save_type_label != "Story Save" && !ls.info.has_completion) continue;
+            // CRITICAL: Skip already-archived saves BEFORE checking pending Mod Autosave receipt!
+            // Otherwise the 2s watcher burns the receipt on the old SARC0015/v<N> while GTA 6 is
+            // still writing SARC0015/v<N+1>, causing real Mod Autosaves to be labeled GTA Autosave.
+            if (ls.is_archived) continue;
+
             std::string cat = force_category;
             std::string note = custom_note;
             std::string tag = custom_tag;
+            bool matched_mod_pending = false;
+            bool matched_is_manual_snap = false;
+            uint64_t matched_receipt_nonce = 0;
+
             if (cat.empty()) {
                 if (ls.info.is_autosave) {
-                    bool is_manual_snap = false;
-                    if (ConsumeModAutosavePending(is_manual_snap)) {
-                        if (is_manual_snap) {
+                    if (PeekModAutosavePending(matched_is_manual_snap, matched_receipt_nonce)) {
+                        matched_mod_pending = true;
+                        if (matched_is_manual_snap) {
                             cat = "Manual";
                             if (note.empty()) note = "Manual Snapshot (Save Now)";
                             if (tag.empty()) tag = "Snapshot";
@@ -701,6 +713,13 @@ public:
             }
             if (ArchiveSlotInternal(ls, cat, note, tag, false)) {
                 ++archived_count;
+                if (matched_mod_pending) {
+                    CommitModAutosaveConsumed(matched_receipt_nonce, cat, ls.sarc_name + "/" + ls.version_name);
+                } else {
+                    std::lock_guard<std::mutex> lk(mtx_);
+                    last_archived_category_ = cat;
+                }
+                Log("Archived " + cat + " (" + ls.sarc_name + "/" + ls.version_name + ")");
             }
         }
         return archived_count;
@@ -1035,7 +1054,7 @@ public:
     }
 
     // Trigger Silent Autosave immediately (never pauses game, never sends keys!)
-    void TriggerSilentAutosaveNow(bool manual_snapshot = false) {
+    void TriggerSilentAutosaveNow(bool manual_snapshot = false, bool user_initiated = false) {
         if (IsViseInstalled()) {
             uint64_t next_nonce = 0;
             {
@@ -1045,19 +1064,27 @@ public:
                 settings_.vise_nonce = next_nonce;
                 active_vise_nonce_ = next_nonce;
                 active_vise_is_manual_snap_ = manual_snapshot;
-                mod_autosave_pending_until_ = std::chrono::steady_clock::now() + std::chrono::seconds(90);
+                auto now = std::chrono::steady_clock::now();
+                mod_autosave_pending_until_ = now + std::chrono::seconds(120);
                 mod_autosave_is_manual_snap_ = manual_snapshot;
+                pending_vise_watch_active_ = true;
+                pending_vise_watch_manual_ = manual_snapshot;
+                pending_vise_watch_user_ = user_initiated;
+                pending_vise_watch_deadline_ = now + std::chrono::seconds(manual_snapshot ? 7 : 10);
                 ResetAutosaveDeadlineLocked();
-                autosave_status_ = (manual_snapshot ? "Triggered VISE Save Now (" : "Triggered VISE Silent Save (") +
-                                   NowIsoUtc().substr(11) + ")";
-                pending_toast_ = manual_snapshot
-                                     ? "Fresh Save Requested via VISE (fires in-game)"
-                                     : "Silent Autosave triggered via VISE (_REQUEST_AUTO_SAVE)";
+                autosave_status_ = (manual_snapshot ? "Requesting fresh save (" : "Requesting silent autosave (") +
+                                   NowIsoUtc().substr(11) + ")...";
+                if (manual_snapshot) {
+                    pending_toast_ = "Requesting fresh save from GTA 6...";
+                } else if (user_initiated) {
+                    pending_toast_ = "Requesting silent autosave from GTA 6...";
+                }
                 SaveLibraryLocked();
             }
             WriteViseConfig(next_nonce, manual_snapshot ? "manual_snap" : "mod_auto");
             Log(std::string("Triggered VISE ") + (manual_snapshot ? "Save Now" : "Silent Autosave") +
-                " (nonce=" + std::to_string(next_nonce) + ") -> " + ScriptsDir().string());
+                " (nonce=" + std::to_string(next_nonce) + ", user=" + (user_initiated ? "1" : "0") +
+                ") -> " + ScriptsDir().string());
         } else {
             int n = SyncLiveSaves(true,
                                   manual_snapshot ? "Manual Snapshot" : "Silent Timed Autosave",
@@ -1068,7 +1095,9 @@ public:
             autosave_status_ = n > 0 ? ("Saved silently at " + NowIsoUtc().substr(11))
                                      : ("No new save data at " + NowIsoUtc().substr(11));
             if (n > 0 && settings_.show_toast_notifications) {
-                pending_toast_ = "Silent Background Autosave archived & SHA-256 verified";
+                pending_toast_ = manual_snapshot
+                                     ? "Manual Snapshot archived & SHA-256 verified"
+                                     : "Silent Background Autosave archived & SHA-256 verified";
             }
         }
     }
@@ -1089,16 +1118,66 @@ public:
                 }
                 if (!running_.load()) break;
                 ++tick;
-                // Watch live saves every ~2s
-                if (tick % 2 == 0) {
+
+                bool fast_watch = false;
+                {
+                    std::lock_guard<std::mutex> lk(mtx_);
+                    fast_watch = pending_vise_watch_active_;
+                }
+
+                // Watch live saves every 1s while waiting on a VISE trigger, otherwise every 2s
+                if (fast_watch || (tick % 2 == 0)) {
                     int added = SyncLiveSaves(false);
                     if (added > 0) {
                         std::lock_guard<std::mutex> lk(mtx_);
                         if (settings_.show_toast_notifications) {
-                            pending_toast_ = "Archived " + std::to_string(added) + " new GTA 6 save(s) [SHA-256 OK]";
+                            if (last_archived_category_ == "Mod Autosave") {
+                                pending_toast_ = "Mod Autosave saved & SHA-256 verified!";
+                            } else if (last_archived_category_ == "Manual") {
+                                pending_toast_ = "Manual save archived & SHA-256 verified!";
+                            } else {
+                                pending_toast_ = "Archived " + std::to_string(added) + " new GTA 6 save(s) [SHA-256 OK]";
+                            }
                         }
                     }
                 }
+
+                // Check if a pending VISE Save Now / Autosave request timed out without a new disk write
+                bool timed_out_manual = false;
+                bool timed_out_user_auto = false;
+                {
+                    std::lock_guard<std::mutex> lk(mtx_);
+                    if (pending_vise_watch_active_ &&
+                        std::chrono::steady_clock::now() >= pending_vise_watch_deadline_) {
+                        pending_vise_watch_active_ = false;
+                        if (pending_vise_watch_manual_) {
+                            timed_out_manual = true;
+                        } else if (pending_vise_watch_user_) {
+                            timed_out_user_auto = true;
+                            autosave_status_ = "GTA 6 skipped save (cooldown/paused) at " + NowIsoUtc().substr(11);
+                            pending_toast_ = "GTA 6 skipped autosave (paused, mission, or ~2m cooldown)";
+                        } else {
+                            autosave_status_ = "GTA 6 busy/cooldown (" + NowIsoUtc().substr(11) + ")";
+                        }
+                    }
+                }
+                if (timed_out_manual) {
+                    // Header "+ Save Now" ALWAYS guarantees a verified snapshot appears in the menu!
+                    int snap = SyncLiveSaves(true, "Manual Snapshot (Live Save)", "Snapshot", "Manual");
+                    std::lock_guard<std::mutex> lk(mtx_);
+                    if (snap > 0) {
+                        autosave_status_ = "Snapshot archived from live save (" + NowIsoUtc().substr(11) + ")";
+                        pending_toast_ = "Snapshot archived from live save (GTA 6 busy/cooldown)";
+                    } else {
+                        autosave_status_ = "No live save found (" + NowIsoUtc().substr(11) + ")";
+                        pending_toast_ = "GTA 6 didn't write a new save & no live save found";
+                    }
+                    Log("VISE Save Now timed out waiting for disk flush -> live snapshot fallback (archived=" +
+                        std::to_string(snap) + ")");
+                } else if (timed_out_user_auto) {
+                    Log("VISE Save Now (Mod Autosave) received no new SARC0015 file within 10s (GTA 6 paused/cooldown/mission; 120s receipt still armed).");
+                }
+
                 // Exact wall-clock silent timed autosave check (zero drift from Sleep/disk I/O!)
                 bool should_trigger = false;
                 {
@@ -1117,7 +1196,7 @@ public:
                     }
                 }
                 if (should_trigger) {
-                    TriggerSilentAutosaveNow(false);
+                    TriggerSilentAutosaveNow(false, false);
                 }
             }
         });
@@ -1166,6 +1245,12 @@ private:
     uint64_t active_vise_nonce_ = 0;
     bool active_vise_is_manual_snap_ = false;
     uint64_t consumed_vise_nonce_ = 0;
+    bool pending_vise_watch_active_ = false;
+    bool pending_vise_watch_manual_ = false;
+    bool pending_vise_watch_user_ = false;
+    std::chrono::steady_clock::time_point pending_vise_watch_deadline_{};
+    std::string last_archived_category_;
+    std::atomic<uint64_t> library_revision_{1};
     std::string autosave_status_ = "Disabled";
     std::string pending_toast_;
     std::atomic<bool> running_{false};
@@ -1207,16 +1292,16 @@ private:
         return false;
     }
 
-    bool ConsumeModAutosavePending(bool& out_is_manual_snap) {
+    bool PeekModAutosavePending(bool& out_is_manual_snap, uint64_t& out_receipt_nonce) const {
         std::lock_guard<std::mutex> lk(mtx_);
+        out_receipt_nonce = 0;
         // 1. Direct deterministic VISE receipt check (works even if game was paused for minutes!)
         uint64_t receipt_nonce = 0;
         std::string receipt_kind;
         if (ReadViseSaveReceiptUnlocked(receipt_nonce, receipt_kind) &&
             receipt_nonce > 0 && receipt_nonce == active_vise_nonce_ &&
             receipt_nonce != consumed_vise_nonce_) {
-            consumed_vise_nonce_ = receipt_nonce;
-            mod_autosave_pending_until_ = {};
+            out_receipt_nonce = receipt_nonce;
             out_is_manual_snap = (receipt_kind == "manual_snap") || active_vise_is_manual_snap_;
             return true;
         }
@@ -1224,13 +1309,22 @@ private:
         auto now = std::chrono::steady_clock::now();
         if (mod_autosave_pending_until_ != std::chrono::steady_clock::time_point{} &&
             now <= mod_autosave_pending_until_) {
-            if (active_vise_nonce_ > 0) consumed_vise_nonce_ = active_vise_nonce_;
+            out_receipt_nonce = active_vise_nonce_;
             out_is_manual_snap = mod_autosave_is_manual_snap_;
-            mod_autosave_pending_until_ = {};
-            mod_autosave_is_manual_snap_ = false;
             return true;
         }
         return false;
+    }
+
+    void CommitModAutosaveConsumed(uint64_t receipt_nonce, const std::string& category, const std::string& slot_desc) {
+        std::lock_guard<std::mutex> lk(mtx_);
+        if (receipt_nonce > 0) consumed_vise_nonce_ = receipt_nonce;
+        else if (active_vise_nonce_ > 0) consumed_vise_nonce_ = active_vise_nonce_;
+        mod_autosave_pending_until_ = {};
+        mod_autosave_is_manual_snap_ = false;
+        pending_vise_watch_active_ = false;
+        last_archived_category_ = category;
+        autosave_status_ = "Saved & verified (" + NowIsoUtc().substr(11) + ") • " + slot_desc;
     }
 
     static bool HasViseLuauInDir(const fs::path& dir) {
@@ -1583,9 +1677,13 @@ private:
                   << "    if ok_p and in_p then return false end\n"
                   << "    local ok_q, is_q = pcall(vise.native.call, \"MISC::_IS_AUTO_SAVE_PENDING\", \"->b\")\n"
                   << "    if ok_q and is_q then return false end\n"
+                  << "    local ok_aq, is_aq = pcall(vise.native.call, \"MISC::_IS_AUTOSAVE_QUEUED\", \"->b\")\n"
+                  << "    if ok_aq and is_aq then return false end\n"
                   << "    local ok_r, res = pcall(vise.native.call, \"MISC::_REQUEST_AUTO_SAVE\", \"->b\")\n"
                   << "    if ok_r then\n"
-                  << "        vise.log(string.format(\"GTA6SaveManager: silent _REQUEST_AUTO_SAVE (%s, nonce=%d) -> %s\", reason, CFG_REQUEST_NONCE, tostring(res)))\n"
+                  << "        local _, post_p = pcall(vise.native.call, \"MISC::_IS_AUTO_SAVE_PENDING\", \"->b\")\n"
+                  << "        local _, post_q = pcall(vise.native.call, \"MISC::_IS_AUTOSAVE_QUEUED\", \"->b\")\n"
+                  << "        vise.log(string.format(\"GTA6SaveManager: silent _REQUEST_AUTO_SAVE (%s, nonce=%d) -> %s (pending=%s, queued=%s)\", reason, CFG_REQUEST_NONCE, tostring(res), tostring(post_p), tostring(post_q)))\n"
                   << "        return true\n"
                   << "    end\n"
                   << "    return false\n"
@@ -1911,6 +2009,7 @@ private:
         }
         std::error_code ec;
         fs::rename(tmp, db_file_, ec);
+        library_revision_.fetch_add(1);
     }
 
     void LoadLibraryLocked() {

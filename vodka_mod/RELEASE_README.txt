@@ -1,10 +1,25 @@
 ====================================================================
-  GTA 6 ENHANCED SAVE MANAGER v4.1.0 — NATIVE SINGLE-FILE .ASI MOD
+  GTA 6 ENHANCED SAVE MANAGER v4.1.1 — NATIVE SINGLE-FILE .ASI MOD
 ====================================================================
 
 ONE ~1.1 MB NATIVE C++20 .ASI FILE. ZERO PYTHON. ZERO SETUP.
 
-NEW IN v4.1.0
+NEW IN v4.1.1
+-------------
+- 100% Accurate Mod Auto vs GTA Auto Tagging: fixed a race where the
+  2-second background watcher could consume a pending Mod Autosave
+  receipt on the previous slot while GTA 6 was still flushing the new
+  save to disk. Mod Autosaves now stay tagged `MOD AUTO` reliably.
+- Instant Live Menu Refresh Even at Pool Cap: switched overlay updates
+  to a monotonic library revision counter so newly archived saves always
+  appear immediately in the open menu even when rotating old slots.
+- Reliable `Save Now` & `+ Save Now` Verification: polls every 1s after
+  triggering VISE `_REQUEST_AUTO_SAVE`, confirms disk writes before
+  showing a saved toast, automatically falls back to a verified live
+  snapshot on `+ Save Now` if GTA 6 is paused/on cooldown, and gives
+  honest status feedback on the Autosave tab.
+
+HIGHLIGHTS FROM v4.1.0
 -------------
 - Expanded spacious window (1340x840, auto-fitted to monitor) with a
   dual visual showcase for every selected save:

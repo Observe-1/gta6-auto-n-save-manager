@@ -228,7 +228,7 @@ public:
         toast_text_ = text;
         toast_ticks_left_ = 4;
         int sw = GetSystemMetrics(SM_CXSCREEN);
-        const int tw = 380, th = 44;
+        const int tw = 450, th = 44;
         SetWindowPos(toast_hwnd_, HWND_TOPMOST, sw - tw - 24, 24, tw, th,
                      SWP_NOACTIVATE | SWP_SHOWWINDOW);
         HRGN rgn = CreateRoundRectRgn(0, 0, tw + 1, th + 1, 14, 14);
@@ -253,7 +253,7 @@ private:
     std::vector<savemgr::LiveSlotSummary> live_slots_;
     std::string selected_id_;
     std::string compare_id_;
-    size_t last_seen_record_count_ = 0;
+    uint64_t last_seen_revision_ = 0;
     int scroll_offset_ = 0;
     std::string status_banner_;
     std::string hovered_btn_;
@@ -318,7 +318,7 @@ private:
         hwnd_ = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_APPWINDOW,
             L"GTA6SaveMgrNativeOverlayV4",
-            L"GTA 6 Save Manager v4.1.0",
+            L"GTA 6 Save Manager v4.1.1",
             WS_POPUP,
             80, 60, 1340, 840,
             nullptr, nullptr, hInst_, this);
@@ -330,7 +330,7 @@ private:
             L"GTA6SaveMgrNativeToastV4",
             L"",
             WS_POPUP,
-            0, 0, 380, 44,
+            0, 0, 450, 44,
             nullptr, nullptr, hInst_, this);
     }
 
@@ -338,9 +338,13 @@ private:
         records_ = mgr_.ListRecords(false);
         bin_records_ = mgr_.ListRecords(true);
         live_slots_ = mgr_.InspectLiveSlots();
-        last_seen_record_count_ = mgr_.TotalRecordCount();
-        if (selected_id_.empty() && !records_.empty()) {
-            selected_id_ = records_[0].id;
+        last_seen_revision_ = mgr_.LibraryRevision();
+        bool sel_valid = false;
+        for (const auto& r : records_) {
+            if (r.id == selected_id_) { sel_valid = true; break; }
+        }
+        if (!sel_valid) {
+            selected_id_ = records_.empty() ? "" : records_[0].id;
         }
     }
 
@@ -472,7 +476,7 @@ private:
                 lx += 40;
             }
             DrawTextUtf8(hdc, "Save Manager", {lx, 12, lx + 140, 36}, T_PRIMARY, f_title_);
-            DrawTextUtf8(hdc, "v4.1  •  " + mgr_.RunnerName(), {lx, 35, lx + 210, 52}, T_MUTED, f_small_);
+            DrawTextUtf8(hdc, "v4.1.1  •  " + mgr_.RunnerName(), {lx, 35, lx + 210, 52}, T_MUTED, f_small_);
 
             // 4 Clean Center Navigation Tabs with crisp underline indicator
             struct NavItem { Tab t; const char* id; const char* lbl; const char* tip; };
@@ -1332,6 +1336,10 @@ private:
         std::string capDesc = (st.rotating_pool_cap == 0)
                                   ? "Keeping all autosaves — Manual & ★ Favorites are never touched."
                                   : ("Keeping your last " + std::to_string(st.rotating_pool_cap) + " autosaves — Manual & ★ Favorites are never touched.");
+        std::string stLine = mgr_.GetAutosaveStatus();
+        if (!stLine.empty() && stLine != "Disabled") {
+            capDesc = "Status: " + stLine + "  •  " + capDesc;
+        }
         DrawTextUtf8(hdc, capDesc, {x, cy + 28, x + innerW - 150, cy + 48}, T_MUTED, f_small_);
 
         DrawPillBtn(g, hdc, {x + innerW - 130, cy + 4, x + innerW, cy + 42}, "auto_now", "Save Now",
@@ -1618,7 +1626,7 @@ private:
                     "Open mission_art folder to view captured mission images or drop custom JPG/PNG art.", C_CARD_SUB(), C_CARD_HOV(), T_ACCENT, C_HAIRLINE(), 8.0f, f_small_);
 
         my += 48;
-        DrawTextUtf8(hdc, "GTA 6 Enhanced Save Manager v4.1.0  •  Native C++20 Single-File .ASI  •  MIT Open Source  •  github.com/Observe-1/gta6-auto-n-save-manager",
+        DrawTextUtf8(hdc, "GTA 6 Enhanced Save Manager v4.1.1  •  Native C++20 Single-File .ASI  •  MIT Open Source  •  github.com/Observe-1/gta6-auto-n-save-manager",
                      {x, my, x + cw, my + 22}, T_MUTED, f_small_);
     }
 
@@ -1723,10 +1731,10 @@ private:
         } else if (id == "snapshot") {
             int synced = mgr_.SyncLiveSaves(false);
             if (mgr_.IsViseInstalled()) {
-                mgr_.TriggerSilentAutosaveNow(true);
+                mgr_.TriggerSilentAutosaveNow(true, true);
                 status_banner_ = synced > 0
-                                     ? ("Synced " + std::to_string(synced) + " save(s) + requested fresh in-game save via VISE (unpause if paused).")
-                                     : "Fresh silent save requested via VISE (fires immediately in-game / when unpaused).";
+                                     ? ("Synced " + std::to_string(synced) + " save(s) + requested fresh save via VISE (falls back to live snapshot if busy).")
+                                     : "Requested fresh save via VISE (appears in menu automatically; falls back to live snapshot if paused/cooldown).";
             } else {
                 int n = synced > 0 ? synced : mgr_.SyncLiveSaves(true, "Manual Snapshot");
                 status_banner_ = n > 0 ? "Snapshot saved & verified." : "No live save found to snapshot.";
@@ -1737,9 +1745,9 @@ private:
             mgr_.SetAutosaveEnabled(!s.autosave_enabled);
             status_banner_ = s.autosave_enabled ? "Silent Autosave paused." : "Silent Autosave enabled.";
         } else if (id == "auto_now") {
-            mgr_.TriggerSilentAutosaveNow(false);
+            mgr_.TriggerSilentAutosaveNow(false, true);
             status_banner_ = mgr_.IsViseInstalled()
-                                 ? "Silent autosave requested via VISE (fires immediately in-game / when unpaused)."
+                                 ? "Requested silent autosave via VISE (GTA 6 may skip if paused, mid-mission, or within ~2m of last autosave)."
                                  : "Silent background snapshot archived.";
             RefreshData();
         } else if (id.rfind("int_", 0) == 0) {
@@ -1886,7 +1894,7 @@ private:
                         }
                     }
                     if (self->visible_) {
-                        if (self->mgr_.TotalRecordCount() != self->last_seen_record_count_) {
+                        if (self->mgr_.LibraryRevision() != self->last_seen_revision_) {
                             self->RefreshData();
                             InvalidateRect(h, nullptr, FALSE);
                         } else if (self->tab_ == Tab::Autosave) {

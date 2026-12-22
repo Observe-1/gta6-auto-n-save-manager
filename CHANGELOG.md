@@ -2,6 +2,15 @@
 
 All notable changes to **GTA 6 Enhanced Save Manager (VODKA v0.8.1+ / LarpMoreBetter / LARP)** are documented here.
 
+## [v4.1.1] - 2026-12-22
+### Rock-Solid Mod Autosave Tagging, Instant Menu Refresh & Save Now Verification
+- **Fixed Mod Autosaves Occasionally Tagged as `GTA AUTO`:** `SyncLiveSaves()` now skips already-archived slots before checking the pending Mod Autosave receipt and uses a two-phase Peek + Commit handshake (consuming the VISE receipt only *after* the new save is verified and archived). Delayed disk flushes (5–30s after `_REQUEST_AUTO_SAVE`) are now tagged **`● MOD AUTO`** 100% of the time.
+- **Fixed Open Menu Not Refreshing When Rotating Pool Is Full:** Replaced `TotalRecordCount()` polling in the overlay timer with a monotonic `LibraryRevision()` counter so newly saved slots appear immediately even when the autosave cap evicts an older slot in the same write.
+- **Reliable `Save Now` & `+ Save Now` Feedback + Fallback:**
+  - Switches the background watcher to fast 1-second polling while a VISE save request is in flight and only displays a "saved & verified" toast once the new file actually lands on disk.
+  - Clicking **`+ Save Now`** in the header now automatically falls back to archiving a verified snapshot of your current live save if GTA 6 is paused, mid-mission, or on its internal autosave cooldown — guaranteeing a save always appears in your list.
+  - Clicking **`Save Now`** on the **Autosave** tab now reports honest status if GTA 6 skips `_REQUEST_AUTO_SAVE` (paused/cooldown/mission) while keeping the 120-second `MOD AUTO` receipt armed if GTA 6 flushes after unpausing.
+
 ## [v4.1.0] - 2026-12-22
 ### Dual Visual Showcase, Click-to-Expand Lightbox & Leonida Atmosphere Banner
 - **Expanded Window Size (`1340×840`, monitor-clamped):** Spacious layout giving generous breathing room to the save list, side-by-side artwork cards, stats, and expanded Leonida atmosphere banner.

@@ -425,8 +425,8 @@ int main() {
         assert(mission_art::TimeOfDayPeriod("10:32") == "Morning");
         assert(mission_art::TimeOfDayPeriod("18:45") == "Sunset");
         assert(mission_art::TimeOfDayPeriod("23:10") == "Night");
-        assert(std::string(savemgr::kAppVersion) == "4.1.0");
-        std::printf("[PASS] v4.1.0 Split artwork, GTA 6 weather hash resolver & 12h clock helpers!\n");
+        assert(std::string(savemgr::kAppVersion) == "4.1.1");
+        std::printf("[PASS] v4.1.1 Split artwork, GTA 6 weather hash resolver & 12h clock helpers!\n");
     }
 
     // 11. Regression test: Cross-runner stale override guard + Inline VISE Luau hot-reload
@@ -496,6 +496,81 @@ int main() {
         // Must NOT have touched LarpMoreBetter's scripts!
         assert(!fs::exists(fake_lmb / "scripts" / "gta6_save_manager_autosave.luau"));
         std::printf("[PASS] Cross-runner stale override guard + single-clock VISE receipt handshake!\n");
+    }
+
+    // 12. Regression test: already-archived SARC0015/v1 MUST NOT burn pending Mod Autosave receipt,
+    //     and LibraryRevision() MUST increment even when rotating autosave pool is at cap!
+    {
+        fs::path r_data = tmp / "reg_data";
+        fs::path r_saves = tmp / "reg_saves" / "0009000000000001" / "00000000-0000-0000-0000-00007952987a";
+        fs::path r_sarc15 = r_saves / "SARC0015~f3ad35e1a05a7da0";
+        auto write_mock_autosave = [&](const fs::path& dir, const std::string& extra_payload) {
+            fs::create_directories(dir, ec);
+            std::vector<uint8_t> buf;
+            {
+                std::ifstream in(sarc0 / "0", std::ios::binary | std::ios::ate);
+                auto sz = (size_t)in.tellg();
+                in.seekg(0);
+                buf.resize(sz);
+                in.read((char*)buf.data(), (std::streamsize)sz);
+            }
+            // Mark ASAV header as autosave slot (auto_flags=1 @ 0x150, slot_idx=15 @ 0x15C)
+            if (buf.size() >= 0x160) {
+                uint32_t af = 1, sidx = 15;
+                std::memcpy(buf.data() + 0x150, &af, 4);
+                std::memcpy(buf.data() + 0x15C, &sidx, 4);
+                std::memcpy(buf.data() + 0x128, "SARC0015", 9);
+            }
+            {
+                std::ofstream out(dir / "0", std::ios::binary);
+                out.write((const char*)buf.data(), (std::streamsize)buf.size());
+            }
+            if (!extra_payload.empty()) {
+                std::ofstream extra(dir / "1", std::ios::binary);
+                extra << extra_payload;
+            }
+        };
+        write_mock_autosave(r_sarc15 / "v1", "");
+
+        savemgr::SaveManager rmgr(r_data, iso_plugins, iso_host);
+        rmgr.SetCustomSaveRoot((tmp / "reg_saves").string());
+        rmgr.SetAutosavePoolCap(2);
+
+        // Initial sync archives v1 as GTA Autosave
+        assert(rmgr.SyncLiveSaves(false) == 1);
+        auto recs1 = rmgr.ListRecords(false);
+        assert(recs1.size() == 1);
+        assert(savemgr::ClassifySaveOrigin(recs1[0]) == savemgr::SaveOrigin::GtaAutosave);
+
+        // Arm pending Mod Autosave (as TriggerSilentAutosaveNow does)
+        rmgr.MarkModAutosavePending(120, false);
+
+        // Poll SyncLiveSaves 3 times while ONLY old v1 exists on disk (simulates 6s before GTA 6 flushes v2!)
+        assert(rmgr.SyncLiveSaves(false) == 0);
+        assert(rmgr.SyncLiveSaves(false) == 0);
+        assert(rmgr.SyncLiveSaves(false) == 0);
+
+        // Now GTA 6 writes v2 with distinct bytes -> MUST still be classified as ModAutosave!
+        write_mock_autosave(r_sarc15 / "v2", "v2_mod_auto_payload");
+        uint64_t rev_before_v2 = rmgr.LibraryRevision();
+        assert(rmgr.SyncLiveSaves(false) == 1);
+        assert(rmgr.LibraryRevision() > rev_before_v2);
+        auto recs2 = rmgr.ListRecords(false);
+        assert(recs2.size() == 2);
+        assert(savemgr::ClassifySaveOrigin(recs2[0]) == savemgr::SaveOrigin::ModAutosave);
+
+        // Next save v3 WITHOUT triggering Mod Autosave -> MUST be GtaAutosave,
+        // and because pool cap == 2, TotalRecordCount() stays 2 while LibraryRevision() STILL increases!
+        write_mock_autosave(r_sarc15 / "v3", "v3_gta_auto_payload");
+        size_t count_before_v3 = rmgr.TotalRecordCount();
+        uint64_t rev_before_v3 = rmgr.LibraryRevision();
+        assert(rmgr.SyncLiveSaves(false) == 1);
+        assert(rmgr.TotalRecordCount() == count_before_v3);  // pool cap evicted oldest, count unchanged!
+        assert(rmgr.LibraryRevision() > rev_before_v3);       // monotonic revision STILL advanced!
+        auto recs3 = rmgr.ListRecords(false);
+        assert(savemgr::ClassifySaveOrigin(recs3[0]) == savemgr::SaveOrigin::GtaAutosave);
+
+        std::printf("[PASS] Mod Autosave delayed-flush classification & full-pool LibraryRevision auto-refresh!\n");
     }
 
     fs::remove_all(tmp, ec);
