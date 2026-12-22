@@ -23,6 +23,18 @@ Breaks GTA 6's default 15-slot save limit with unlimited SHA-256-verified save s
 
 ---
 
+## Screenshots (`v4.1.0`)
+
+<p align="center">
+  <img src="docs/screenshots/v4.1-saves-overview.jpg" alt="Save Manager v4.1.0 Saves Tab — Dual Mission Art & In-Game Capture" width="100%" />
+</p>
+
+| Silent Background Autosave (`v4.1.0`) | Multi-Runner Settings & Artwork (`v4.1.0`) |
+| :---: | :---: |
+| ![Silent Background Autosave](docs/screenshots/v4.1-silent-autosave.jpg) | ![Settings & Maintenance](docs/screenshots/v4.1-settings.jpg) |
+
+---
+
 ## What's New in `v4.1.0`
 
 - **Spacious Expanded Window (`1340×840`, monitor-clamped) & Dual Visual Showcase:**
