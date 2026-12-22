@@ -1,25 +1,31 @@
 <p align="center">
-  <img src="docs/promo/promo-hero-banner.jpg" alt="GTA 6 Enhanced Save Manager v4.0.0" width="100%" />
+  <img src="docs/promo/promo-hero-banner.jpg" alt="GTA 6 Enhanced Save Manager v4.1.0" width="100%" />
 </p>
 
 # GTA 6 Enhanced Save Manager **v4.1.0**
 
-A lightweight, **single-file native C++20 `.asi` mod** (`~1.1 MB`) for **Grand Theft Auto VI on PC (VODKA v0.8.1+ / LarpMoreBetter / LARP / Custom Runners)** on Windows 11.
+A lightweight, **single-file native C++20 `.asi` mod** (`~1.1 MB`) for **Grand Theft Auto VI on PC** — compatible with **VODKA v0.8.1+**, **LarpMoreBetter**, **LARP**, and custom runners on Windows 11.
 
-Breaks GTA 6's default 15-slot save limit with unlimited SHA-256-verified save slots, a **modern matte dark visual UI** with **official GTA 6 mission artwork** + live in-game captures, color-coded save origin filters (`Manual`, `GTA Auto`, `Mod Auto`), configurable retention caps with automatic screenshot cleanup, full read-only Save Info decoding, and a **100% silent background timed autosaver** (zero pause-menu interruption — works while driving, moving, or in combat).
-
-- **Latest Release:** [Releases (v4.1.0)](https://github.com/Observe-1/gta6-auto-n-save-manager/releases/latest)
-- **LibertyCity:** [Download on LibertyCity](https://libertycity.net/files/file250717.html)
-- **License:** MIT ([LICENSE](LICENSE) · [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md))
-- **Changelog:** [CHANGELOG.md](CHANGELOG.md)
+- **Unlimited SHA-256 Verified Saves:** Breaks GTA 6's default 15-slot cap with safe atomic swaps, automatic Pre-Swap backups, and one-click undo.
+- **Modern Matte Dark Visual UI (`1340×840`):** Smooth anti-aliased GDI+ cards across 4 clean tabs (`Saves`, `Autosave`, `History`, `Settings`).
+- **Dual Artwork Showcase & Lightbox:** View official `1024×512` GTA 6 mission stills **side-by-side** with live 16:9 in-game captures, plus click-to-expand full-view previews.
+- **100% Silent Background Autosaver:** Saves on a timer with **zero pause-menu interruption** — works while driving, moving, or in combat (via VISE native `_REQUEST_AUTO_SAVE` or silent archiver fallback).
+- **Color-Coded Origin Tags & Smart Retention:** Filter by **`Manual`**, **`GTA Auto`**, **`Mod Auto`**, or **`★ Fav`**, set autosave/global caps with automatic screenshot cleanup, and protect Favorites forever.
+- **Full Read-Only Save Decoding:** Shows mission, completion %, money, playtime, garage vehicles, outfits, location, 12-hour in-game time, and live weather (168 GTA 6 weather types via VISE) without modifying raw save bytes.
+- **Zero Dependencies & Safe Storage:** Single `.asi` DLL — no Python, no installers, no extra folders, and nothing written into your runner's root directory.
 
 ---
 
-## Feature Highlights & Quick Install
+## Downloads (`v4.1.0`)
 
-| Feature Overview (`v4.0.0`) | Drop-In Single-File Install & Safety |
-| :---: | :---: |
-| ![Feature Showcase](docs/promo/promo-features-showcase.jpg) | ![Quick Install & Safety](docs/promo/promo-install-safety.jpg) |
+| Source | Link | Files |
+| :--- | :--- | :--- |
+| **GitHub Releases (Official)** | [Releases (Latest — v4.1.0)](https://github.com/Observe-1/gta6-auto-n-save-manager/releases/latest) | `GTA6SaveManager.asi`, `GTA6-Enhanced-Save-Manager-v4.1.0.zip`, `SHA256SUMS.txt` |
+| **LibertyCity** | [Enhanced Save Manager & Silent Autosaver v4.1.0](https://libertycity.net/files/gta-6/250717-enhanced-save-manager-silent-autosaver.html) | `GTA6-Enhanced-Save-Manager-v4.1.0.zip` |
+
+- **Direct `v4.1.0` Tag:** [github.com/.../releases/tag/v4.1.0](https://github.com/Observe-1/gta6-auto-n-save-manager/releases/tag/v4.1.0)
+- **Changelog:** [CHANGELOG.md](CHANGELOG.md)
+- **License:** MIT ([LICENSE](LICENSE) · [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md))
 
 ---
 
@@ -37,65 +43,84 @@ Breaks GTA 6's default 15-slot save limit with unlimited SHA-256-verified save s
 
 ## What's New in `v4.1.0`
 
-- **Spacious Expanded Window (`1340×840`, monitor-clamped) & Dual Visual Showcase:**
-  - **In-Game Capture Primary in Save List:** Every save card on the left shows its own live gameplay frame first so you can tell saves apart instantly (and `+ Save Now` captures GTA 6 behind the overlay too).
-  - **Side-by-Side Mission Art + In-Game Capture:** Selecting a save displays **both** GTA 6's official `1024×512` Mission Still (left) and your saved In-Game Capture (right) simultaneously.
-  - **Click-to-Expand Full-View Lightbox:** Click Mission Art, In-Game Capture, or the Leonida Location Backdrop to open a full-size preview with a descriptive caption of what is shown, quick view switchers, and a **`− Minimize`** button (`Esc` minimizes the lightbox without closing the Save Manager).
-- **Expanded Bottom Location, In-Game Time & Weather Banner:** Full-width bottom visual card rendering the curated **Leonida Region Backdrop** tailored to region, 12-hour in-game time & date, and weather (with live GTA 6 weather tracking via VISE across 168 weather types + dynamic sky/clouds/rain/storm rendering).
+- **Expanded `1340×840` Window (monitor-clamped):** Generous spacing for the visual save list, artwork showcase, KPI stats, and atmosphere banner.
+- **Side-by-Side Mission Art + In-Game Capture:** Selecting any save shows **both** GTA 6's official `1024×512` Mission Still (left) and your saved In-Game Capture (right) at the same time.
+- **In-Game Capture Primary in Save List:** Left-hand save cards lead with each save's real gameplay screenshot (falling back to Mission Art → Leonida backdrop when no live capture exists), including captures taken behind the overlay on **`+ Save Now`**.
+- **Click-to-Expand Full-View Lightbox:** Click Mission Art, In-Game Capture, or the Location Backdrop to view full-size with descriptive captions, view switchers, and **`− Minimize`** (`Esc` minimizes the lightbox without closing Save Manager).
+- **Location, In-Game Time & Weather Banner:** Full-width bottom visual card with curated Leonida region backdrop, 12-hour time & date, and dynamic sky/weather visuals powered by live VISE weather tracking (`MISC::GET_PREV_WEATHER_TYPE_HASH_NAME`).
+- **Cross-Runner & VISE Reliability Fixes:**
+  - Automatic cross-runner path guard prevents stale VODKA/LARP overrides from interfering when switching launchers.
+  - Single `steady_clock` timer, deterministic VISE `Mod Auto` receipt handshake, and inline Luau config hot-reload (`CFG_ENABLED` / `CFG_INTERVAL_MS` / `CFG_REQUEST_NONCE`).
+  - Clicking **`+ Save Now`** syncs new disk saves immediately and triggers a fresh silent in-game save via VISE.
 
-## Key Highlights from `v4.0.0`
+## Core Highlights
 
-- **Modern Matte Dark GDI+ UI:** Smooth anti-aliased visual save cards, clean 4-tab layout (`Saves`, `Autosave`, `History`, `Settings`), and progressive disclosure — everyday player stats (Mission Artwork Hero Banner, Completion %, Money, Playtime, Location, Garage & Outfits, Compare Diff) stay clean at a glance while SHA-256 hashes, slot IDs, coordinates, and container headers live inside the one-click **`Save Metadata ▾`** drawer.
-- **Official GTA 6 Mission Artwork Extractor (Zero Bundled Assets):** Pure native C++20 `RDS5/ETPF` + `Zlib` + Xbox Series X|S `BCPack` (`MDU rANS` BC1/BC7) + `Gfx10` detiler reads GTA 6's official **`1024×512` Rockstar mission stills** directly from your own local `data/ttdb/ui/ttdb_ui.ttpf` across **79 Chapters 1–5 story missions**, caching decoded JPEGs cleanly in `%LOCALAPPDATA%\GTA6SaveManager\mission_art\`.
-- **Live In-Game Capture + Hero Toggle:** Captures crisp 16:9 gameplay thumbnails on save (automatically skipping purple pause-menu screens) and adds an **`Official Art` / `In-Game Cap`** toggle pill directly on the Hero Banner whenever both exist, plus custom per-mission art (`Set Mission Art...`) and Leonida region backdrops.
-- **Color-Coded Save Origin Tags & Filters:** Instantly distinguish **`● MOD AUTO`** (emerald), **`● GTA AUTO`** (amber), **`● MANUAL`** (blue), and **`● PRE-SWAP`** (indigo), with matching filter pills (`All`, `★ Fav`, `Manual`, `GTA Auto`, `Mod Auto`).
-- **Configurable Save Retention Caps & Auto Screenshot Cleanup:** Pick how many autosaves to keep (`5 / 10 / 15 / 25 / 50 / Keep All`) and an optional global unlocked save cap (`25 / 50 / 100 / Unlimited`). Evicted or permanently deleted saves automatically delete their captured screenshots while **★ Favorites** stay protected forever.
+- **Official GTA 6 Mission Artwork Extractor (Zero Bundled Assets):**
+  - Native C++20 `RDS5/ETPF` + `Zlib` + Xbox Series X|S `BCPack` (`MDU rANS` BC1/BC7) + `Gfx10` detiler reads Rockstar's **`1024×512` mission stills** directly from your own local `data/ttdb/ui/ttdb_ui.ttpf`.
+  - Covers **79 Chapters 1–5 story missions**, cached cleanly in `%LOCALAPPDATA%\GTA6SaveManager\mission_art\`.
+  - Custom per-mission artwork supported via **`Set Mission Art...`**.
+- **Clean 4-Tab Layout & Progressive Disclosure:**
+  - **`Saves`:** Visual save cards, filter pills, side-by-side art, Completion %, Money, Playtime, Garage & Outfits, and Compare Diff.
+  - **`Autosave`:** Modern pill toggle, interval presets (`2 / 5 / 10 / 15 / 30 min`), and autosave retention cap (`5 / 10 / 15 / 25 / 50 / Keep All`).
+  - **`History`:** Unified Story Timeline and Deleted Saves (Restore Bin with `Empty Trash`).
+  - **`Settings`:** Auto-detected paths, hotkey pickers, global unlocked save cap (`25 / 50 / 100 / Unlimited`), `Verify All Saves`, `Clean Duplicates`, `Refresh Save Info`, and folder shortcuts.
+  - Technical details (SHA-256 hash, `SARC0000` container/version, coordinates, UTC timestamps) stay tucked inside the one-click **`Save Metadata ▾`** drawer.
+
+---
+
+## Feature Overview & Quick Install Visuals
+
+| Feature Showcase | Drop-In Single-File Install & Safety |
+| :---: | :---: |
+| ![Feature Showcase](docs/promo/promo-features-showcase.jpg) | ![Quick Install & Safety](docs/promo/promo-install-safety.jpg) |
 
 ---
 
 ## Installation
 
-> **Zero dependencies:** Everything is compiled natively into **one `GTA6SaveManager.asi` file** — no Python installation, no installer scripts, and no extra folders required.
+> **Zero dependencies:** Everything is compiled into a single **`GTA6SaveManager.asi`** file — no Python, no installer scripts, and no extra folders needed.
 
 ### Option 1: Install via VODKA Launcher (Recommended)
 
-1. Go to the [**Latest Release**](https://github.com/Observe-1/gta6-auto-n-save-manager/releases/latest) and download either:
-   - **`GTA6SaveManager.asi`** directly, **or**
-   - **`GTA6-Enhanced-Save-Manager-v4.1.0.zip`** and extract `GTA6SaveManager.asi`.
-2. Open **VODKA Launcher** and navigate to the **Mods** tab.
-3. Click **Open Mods Folder** (or add the file via the Mods panel) and drop **`GTA6SaveManager.asi`** inside the `mods` folder.
-4. Click **Refresh** in the VODKA Launcher **Mods** tab and toggle **`GTA6SaveManager.asi`** **ON**.
-5. Click **Play** to launch GTA 6!
-6. Once in-game, press **`F2`** (or Xbox controller **`LB + D-Pad Down`**) anytime to open the Save Manager overlay.
+1. Download **`GTA6SaveManager.asi`** (or extract it from **`GTA6-Enhanced-Save-Manager-v4.1.0.zip`**) from [GitHub Releases](https://github.com/Observe-1/gta6-auto-n-save-manager/releases/latest) or [LibertyCity](https://libertycity.net/files/gta-6/250717-enhanced-save-manager-silent-autosaver.html).
+2. Open **VODKA Launcher → Mods → Open Mods Folder** and place `GTA6SaveManager.asi` inside `mods\`.
+3. Click **Refresh**, toggle **`GTA6SaveManager.asi`** **ON**, and press **Play**.
+4. In-game, press **`F2`** (or Xbox **`LB + D-Pad Down`**) to open Save Manager.
 
 > **Important (VODKA v0.8.1+ & VISE):**
-> - **Without VISE:** Place `GTA6SaveManager.asi` inside `%LOCALAPPDATA%\VODKA\mods\`.
-> - **With VISE installed:** VISE loads `.asi` mods from `%LOCALAPPDATA%\VODKA\plugins\` instead of `mods\`.
-> - **Never** drop mod files into the VODKA root directory alongside `vodka-launcher.exe`.
-
----
+> - **Without VISE:** `%LOCALAPPDATA%\VODKA\mods\`
+> - **With VISE installed:** `%LOCALAPPDATA%\VODKA\plugins\` *(VISE loads `.asi` mods from `plugins\`, not `mods\`)*
+> - **Never** drop mod files into the VODKA root folder beside `vodka-launcher.exe`.
 
 ### Option 2: Manual Installation (VODKA / LarpMoreBetter / LARP / Any ASI Loader)
 
-1. Download **`GTA6SaveManager.asi`** from the [**Latest Release**](https://github.com/Observe-1/gta6-auto-n-save-manager/releases/latest).
-2. Open your `.asi` folder:
-   - Press **`Win + R`**, paste the path below, and press **Enter**:
-     - Standard VODKA: `%LOCALAPPDATA%\VODKA\mods`
-     - VODKA with VISE installed: `%LOCALAPPDATA%\VODKA\plugins`
-     - LarpMoreBetter with VISE: `<LarpMoreBetter>\bin\plugins`
-   - *(If you use a custom VODKA or LARP directory, open `<Your-Folder>\mods\` or `<Your-Folder>\plugins\` instead.)*
-3. Copy **`GTA6SaveManager.asi`** into that folder.
-4. Launch GTA 6 through your runner (if not using VISE, toggle the mod ON in the Launcher's **Mods** tab).
-5. Press **`F2`** (keyboard) or **`LB + D-Pad Down`** (Xbox controller) in-game to open the Save Manager.
-   > **LarpMoreBetter tip:** LMB uses `F2` to free the mouse cursor. Switch the Save Manager hotkey (e.g. to **`F4`**, **`F6`**, or **`Insert`**) in the **Settings** tab or via `GTA6SaveManager.ini`.
+1. Download **`GTA6SaveManager.asi`** from [GitHub Releases](https://github.com/Observe-1/gta6-auto-n-save-manager/releases/latest) or [LibertyCity](https://libertycity.net/files/gta-6/250717-enhanced-save-manager-silent-autosaver.html).
+2. Copy `GTA6SaveManager.asi` into your runner's `.asi` folder:
+   - **Standard VODKA:** `%LOCALAPPDATA%\VODKA\mods\`
+   - **VODKA with VISE:** `%LOCALAPPDATA%\VODKA\plugins\`
+   - **LarpMoreBetter with VISE:** `<LarpMoreBetter>\bin\plugins\`
+   - **Custom runner:** `<Your-Runner>\mods\` or `<Your-Runner>\plugins\`
+3. Launch GTA 6 *(if not using VISE, enable the mod in your launcher's Mods tab)*.
+4. Press **`F2`** (or **`LB + D-Pad Down`**) to open Save Manager.
+
+> **LarpMoreBetter tip:** LMB uses `F2` to unlock the mouse cursor. Change Save Manager's hotkey (e.g. to **`F4`**, **`F6`**, or **`Insert`**) in the **Settings** tab or via `GTA6SaveManager.ini`.
+
+### Optional: True In-Engine Silent Autosaves with VISE
+
+`GTA6SaveManager.asi` works **out-of-the-box** as a Silent Background Archiver. For true timed engine autosaves (even while driving or in combat):
+
+1. Install [**VISE**](https://github.com/letilav0/VISE/releases/latest) into your runner folder *(choose `[4] None` if you don't want trainer/mod menus, and press `Y` to move `.asi` mods into `plugins\`)*.
+2. Launch GTA 6 once — `GTA6SaveManager.asi` automatically deploys `gta6_save_manager_autosave.luau` (calling native `MISC::_REQUEST_AUTO_SAVE`) into your runner's `scripts\` folder.
+3. Enable **Autosave** in the menu (or press **`F8`**) and choose your interval.
 
 ---
 
-### Configuration (Auto-Detect + In-Game `Settings` Tab + `GTA6SaveManager.ini`)
+## Configuration (`Settings` Tab & `GTA6SaveManager.ini`)
 
-`GTA6SaveManager.asi` **automatically detects** VODKA v0.8.1+, portable **LarpMoreBetter** (`bin\..\data\7952987A\saves`), runner environment variables (`LARP_DATA_DIR`, `VICTORY_DATA_DIR`, `VODKA_DATA_DIR`), your active runner's VISE `scripts\` directory, and your GTA 6 installation's `data\ttdb\ui\ttdb_ui.ttpf` for official mission artwork.
+Everything is **auto-detected** out of the box (VODKA, portable LarpMoreBetter `bin\..\data\7952987A\saves`, `LARP_DATA_DIR` / `VICTORY_DATA_DIR` / `VODKA_DATA_DIR`, VISE `scripts\`, and `data\ttdb\ui\ttdb_ui.ttpf`).
 
-You can override any path, retention cap, or hotkey in the in-game **Settings** tab, or by placing a `GTA6SaveManager.ini` file beside `GTA6SaveManager.asi` (portable) or in `%LOCALAPPDATA%\GTA6SaveManager\`:
+To override any path, retention cap, or hotkey manually, use the in-game **Settings** tab or place a `GTA6SaveManager.ini` beside `GTA6SaveManager.asi` (portable) or in `%LOCALAPPDATA%\GTA6SaveManager\`:
+
 ```ini
 [paths]
 save_root =
@@ -115,36 +140,25 @@ max_unlocked_saves = 0
 
 ---
 
-### Optional: True In-Engine Silent Autosaves with VISE (No Mod Menu Needed)
-
-`GTA6SaveManager.asi` works **out-of-the-box** with zero extra mods in **Silent Background Archiver** mode.
-
-If you also want GTA 6's internal game engine to write fresh autosaves silently on a timer (even while driving, running, or in combat — with **zero pause-menu flicker**):
-1. Install [**VISE**](https://github.com/letilav0/VISE/releases/latest) into your runner folder.
-   - **Want zero trainer / mod menus?** In the VISE installer choose **`[4] None — Core + Luau/VFS/MnK/Console only`**, and press **`Y`** when asked to move `.asi` mods into `plugins\`.
-2. Launch GTA 6 once — **`GTA6SaveManager.asi` automatically deploys** its silent Luau script (`gta6_save_manager_autosave.luau`, calling GTA VI native `MISC::_REQUEST_AUTO_SAVE`) into your runner's `scripts\` folder.
-3. Enable **Autosave** inside the `F2` menu (or press **`F8`**) and choose your interval (`2`, `5`, `10`, `15`, or `30` min).
-
----
-
 ## Controls & Hotkeys
 
 | Input | Action |
 | :--- | :--- |
-| **`F2`** (Keyboard) | Show / Hide the In-Game Save Manager Menu |
-| **`LB + D-Pad Down`** (Controller) | Show / Hide the In-Game Save Manager Menu |
-| **`F8`** (Keyboard) | Quick-Toggle Silent Timed Autosave ON / OFF |
-| **`Esc`** (while menu open) | Close the Save Manager Menu |
+| **`F2`** *(or custom, e.g. `F4` on LMB)* | Show / Hide Save Manager menu |
+| **`LB + D-Pad Down`** (Xbox controller) | Show / Hide Save Manager menu |
+| **`F8`** *(configurable)* | Quick-Toggle Silent Timed Autosave ON / OFF |
+| **`Esc`** | Minimize expanded lightbox (or close menu) |
 
 ---
 
 ## Where Your Data Is Stored
 
-Nothing is ever written into VODKA's root folder. All user data is stored persistently at:
+Nothing is written into your runner's root folder. All persistent data lives under:
+
 ```text
 %LOCALAPPDATA%\GTA6SaveManager\
 ├── archives\      # SHA-256 verified archived save slots
-├── thumbnails\    # Auto-captured 16:9 in-game save thumbnails (auto-cleaned on delete)
+├── thumbnails\    # Auto-captured 16:9 in-game save screenshots (auto-cleaned on delete)
 ├── mission_art\   # Cached official mission stills & custom per-mission artwork
 ├── restore_bin\   # Soft-deleted saves (recoverable)
 ├── data\          # library.json (settings, favorites, notes, tags, metadata)
@@ -153,18 +167,22 @@ Nothing is ever written into VODKA's root folder. All user data is stored persis
 
 ## Updating & Uninstalling
 
-- **To Update:** Close GTA 6, replace `GTA6SaveManager.asi` in your `mods\` or `plugins\` folder with the newer `.asi` file, and relaunch. All your archived saves, favorites, and settings in `%LOCALAPPDATA%\GTA6SaveManager\` are preserved automatically.
-- **To Uninstall:** Close GTA 6 and delete `GTA6SaveManager.asi`. Your archived saves remain safely backed up in `%LOCALAPPDATA%\GTA6SaveManager\archives\` until you choose to delete that folder.
+- **Update:** Close GTA 6, overwrite `GTA6SaveManager.asi` in your `mods\` or `plugins\` folder, and relaunch. All saves, screenshots, favorites, and settings are preserved.
+- **Uninstall:** Close GTA 6 and delete `GTA6SaveManager.asi`. Your backups remain safe in `%LOCALAPPDATA%\GTA6SaveManager\archives\` unless you delete that folder.
 
 ---
 
 ## Troubleshooting
 
-- **Pressing `F2` doesn't show the overlay over the game:** Switch GTA 6's display mode to **Borderless Windowed** (recommended for all external/Win32 overlays).
-- **Official mission art shows Leonida backdrop instead of mission stills:** Open **Settings → GTA 6 Game Art (`ttdb_ui.ttpf`)** and click **Change** to point to your GTA 6 install folder (the folder containing `game\data\ttdb\ui\ttdb_ui.ttpf`).
-- **Verify Download Integrity:** Compare your file's SHA-256 hash against `SHA256SUMS.txt` on the [Releases](https://github.com/Observe-1/gta6-auto-n-save-manager/releases/latest) page:
+- **Overlay doesn't appear on `F2` (or custom hotkey):** Use **Borderless Windowed** display mode in GTA 6 (recommended for Win32 overlays).
+- **Mission art shows the Leonida backdrop instead of mission stills:** Open **Settings → GTA 6 Game Art (`ttdb_ui.ttpf`)** and click **Change** to point to your GTA 6 install folder (containing `game\data\ttdb\ui\ttdb_ui.ttpf`).
+- **Verify Download Integrity:** Compare against `SHA256SUMS.txt` on [GitHub Releases](https://github.com/Observe-1/gta6-auto-n-save-manager/releases/latest):
   ```powershell
+  # VODKA (with VISE)
   Get-FileHash -Algorithm SHA256 "$env:LOCALAPPDATA\VODKA\plugins\GTA6SaveManager.asi"
+
+  # LarpMoreBetter (replace with your folder)
+  Get-FileHash -Algorithm SHA256 "<LarpMoreBetter>\bin\plugins\GTA6SaveManager.asi"
   ```
 
 ---
@@ -172,9 +190,15 @@ Nothing is ever written into VODKA's root folder. All user data is stored persis
 ## Building from Source
 
 Requires Windows 11 + [LLVM-MinGW (UCRT x64)](https://github.com/mstorsjo/llvm-mingw) + Python 3.10+:
+
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\Package-Release.ps1
 ```
-This compiles `native_asi/dllmain.cpp` + `native_asi/resource.rc`, runs the native C++ test suite (`native_asi/test_native.cpp`), and outputs `dist/GTA6SaveManager.asi`, `dist/README.txt`, `dist/GTA6-Enhanced-Save-Manager-v4.1.0.zip`, and `dist/SHA256SUMS.txt`.
 
-*(See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for MIT attributions. The legacy Python Desktop Companion App source also remains available in `main.py` via `pip install -r requirements.txt` and `Start-Companion-App.cmd`.)*
+Compiles `native_asi/dllmain.cpp` + `native_asi/resource.rc`, runs the native C++ unit tests (`native_asi/test_native.cpp`), and outputs:
+- `dist/GTA6SaveManager.asi`
+- `dist/README.txt`
+- `dist/GTA6-Enhanced-Save-Manager-v4.1.0.zip`
+- `dist/SHA256SUMS.txt`
+
+*(See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for MIT attributions. The legacy Python Desktop Companion App remains available via `main.py` / `Start-Companion-App.cmd`.)*
