@@ -22,6 +22,8 @@ A lightweight, **single-file native C++20 `.asi` mod** (`~1.1 MB`) for **Grand T
 | :--- | :--- | :--- |
 | **GitHub Releases (Official)** | [Releases (Latest — v4.1.0)](https://github.com/Observe-1/gta6-auto-n-save-manager/releases/latest) | `GTA6SaveManager.asi`, `GTA6-Enhanced-Save-Manager-v4.1.0.zip`, `SHA256SUMS.txt` |
 | **LibertyCity** | [Enhanced Save Manager & Silent Autosaver v4.1.0](https://libertycity.net/files/gta-6/250717-enhanced-save-manager-silent-autosaver.html) | `GTA6-Enhanced-Save-Manager-v4.1.0.zip` |
+| **GTA6-Mods.io** | [Enhanced Save Manager & Silent Autosaver](https://gta6-mods.io/mods/enhanced-save-manager-silent-autosaver-vodka-larpmorebetter) | `GTA6-Enhanced-Save-Manager-v4.1.0.zip` |
+| **GTAVIKI** | [Enhanced Save Manager & Silent Autosaver](https://gtaviki.com/mods/120/Enhanced-Save-Manager-Silent-Autosaver-VODKA-LarpMoreBetter-VISE) | `GTA6-Enhanced-Save-Manager-v4.1.0.zip` |
 
 - **Direct `v4.1.0` Tag:** [github.com/.../releases/tag/v4.1.0](https://github.com/Observe-1/gta6-auto-n-save-manager/releases/tag/v4.1.0)
 - **Changelog:** [CHANGELOG.md](CHANGELOG.md)
