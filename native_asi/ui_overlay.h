@@ -253,6 +253,7 @@ private:
     std::vector<savemgr::LiveSlotSummary> live_slots_;
     std::string selected_id_;
     std::string compare_id_;
+    size_t last_seen_record_count_ = 0;
     int scroll_offset_ = 0;
     std::string status_banner_;
     std::string hovered_btn_;
@@ -337,6 +338,7 @@ private:
         records_ = mgr_.ListRecords(false);
         bin_records_ = mgr_.ListRecords(true);
         live_slots_ = mgr_.InspectLiveSlots();
+        last_seen_record_count_ = mgr_.TotalRecordCount();
         if (selected_id_.empty() && !records_.empty()) {
             selected_id_ = records_[0].id;
         }
@@ -1719,16 +1721,26 @@ private:
             status_banner_ = n > 0 ? ("Synced " + std::to_string(n) + " new save(s).") : "All saves are up to date.";
             RefreshData();
         } else if (id == "snapshot") {
-            int n = mgr_.SyncLiveSaves(true, "Manual Snapshot");
-            status_banner_ = n > 0 ? "Snapshot saved & verified." : "No live save found to snapshot.";
+            int synced = mgr_.SyncLiveSaves(false);
+            if (mgr_.IsViseInstalled()) {
+                mgr_.TriggerSilentAutosaveNow(true);
+                status_banner_ = synced > 0
+                                     ? ("Synced " + std::to_string(synced) + " save(s) + requested fresh in-game save via VISE (unpause if paused).")
+                                     : "Fresh silent save requested via VISE (fires immediately in-game / when unpaused).";
+            } else {
+                int n = synced > 0 ? synced : mgr_.SyncLiveSaves(true, "Manual Snapshot");
+                status_banner_ = n > 0 ? "Snapshot saved & verified." : "No live save found to snapshot.";
+            }
             RefreshData();
         } else if (id == "toggle_auto") {
             auto s = mgr_.GetSettings();
             mgr_.SetAutosaveEnabled(!s.autosave_enabled);
             status_banner_ = s.autosave_enabled ? "Silent Autosave paused." : "Silent Autosave enabled.";
         } else if (id == "auto_now") {
-            mgr_.TriggerSilentAutosaveNow();
-            status_banner_ = "Silent autosave triggered.";
+            mgr_.TriggerSilentAutosaveNow(false);
+            status_banner_ = mgr_.IsViseInstalled()
+                                 ? "Silent autosave requested via VISE (fires immediately in-game / when unpaused)."
+                                 : "Silent background snapshot archived.";
             RefreshData();
         } else if (id.rfind("int_", 0) == 0) {
             int mins = std::atoi(id.c_str() + 4);
@@ -1873,8 +1885,13 @@ private:
                             ShowWindow(self->toast_hwnd_, SW_HIDE);
                         }
                     }
-                    if (self->visible_ && self->tab_ == Tab::Autosave) {
-                        InvalidateRect(h, nullptr, FALSE);
+                    if (self->visible_) {
+                        if (self->mgr_.TotalRecordCount() != self->last_seen_record_count_) {
+                            self->RefreshData();
+                            InvalidateRect(h, nullptr, FALSE);
+                        } else if (self->tab_ == Tab::Autosave) {
+                            InvalidateRect(h, nullptr, FALSE);
+                        }
                     }
                 }
                 return 0;

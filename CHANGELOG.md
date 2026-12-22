@@ -9,6 +9,10 @@ All notable changes to **GTA 6 Enhanced Save Manager (VODKA v0.8.1+ / LarpMoreBe
 - **Side-by-Side Dual Artwork Showcase in Selected View:** Selecting a save now shows **both** **Official Mission Art** (left) and **In-Game Capture** (right) simultaneously — no more toggling or losing sight of either image.
 - **Click-to-Expand Full-View Lightbox + Minimize Button:** Click **Mission Art**, **In-Game Capture**, or the **Leonida Location Backdrop** to expand it full-size with zero cropping, a rich descriptive caption of what is shown, quick view switchers, and a prominent **`− Minimize`** button (`Esc` minimizes the lightbox without closing the Save Manager).
 - **Expanded Bottom Location, In-Game Time & Weather Card:** Full-width bottom banner powered by the curated **Leonida Region Backdrop** artwork with dynamic sky, time-of-day (12h AM/PM + period + in-game date from JSAV `SimpleVariables`), and weather visuals (sun/moon/stars, clouds, mist, rain streaks, thunderstorm lightning), plus live GTA 6 weather capture via VISE (`MISC::GET_PREV_WEATHER_TYPE_HASH_NAME`) mapped across 168 GTA 6 weather types.
+- **Cross-Runner Path Guard & Bulletproof VISE Silent Autosave Hot-Reload:**
+  - Automatically bypasses stale cross-runner `custom_save_root` / `custom_runner_dir` overrides when switching between VODKA and LarpMoreBetter, ensuring live manual saves and VISE scripts always target the active running launcher.
+  - Embeds `CFG_ENABLED`, `CFG_INTERVAL_MS`, and monotonic `CFG_REQUEST_NONCE` (with `~=` check) directly inside `gta6_save_manager_autosave.luau` via atomic rewrite so VISE's `enable_luau_watch` reloads immediately with zero `require()` caching issues.
+  - Clicking **`+ Save Now`** in the top bar now syncs any new disk saves and triggers a fresh silent in-game save via VISE, and the Save List auto-refreshes live as soon as newly saved files finish archiving.
 
 ## [v4.0.0] - 2026-12-21
 ### Major UI/UX Overhaul, Official GTA 6 Mission Artwork & Smart Retention

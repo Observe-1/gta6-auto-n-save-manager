@@ -360,19 +360,31 @@ public:
     void SetOverlayHwnd(HWND h) { overlay_hwnd_.store(h); }
     fs::path SaveRoot() const {
         std::lock_guard<std::mutex> lk(mtx_);
-        return settings_.custom_save_root.empty() ? save_root_ : fs::path(settings_.custom_save_root);
+        if (!settings_.custom_save_root.empty() && !custom_save_bypassed_) {
+            return fs::path(settings_.custom_save_root);
+        }
+        return save_root_;
     }
     fs::path RunnerDir() const {
         std::lock_guard<std::mutex> lk(mtx_);
-        return settings_.custom_runner_dir.empty() ? runner_dir_ : fs::path(settings_.custom_runner_dir);
+        if (!settings_.custom_runner_dir.empty() && !custom_runner_bypassed_) {
+            return fs::path(settings_.custom_runner_dir);
+        }
+        return runner_dir_;
     }
     fs::path VodkaDir() const { return RunnerDir(); }
     fs::path ScriptsDir() const {
         std::lock_guard<std::mutex> lk(mtx_);
         if (!settings_.custom_scripts_dir.empty()) return fs::path(settings_.custom_scripts_dir);
         if (!scripts_dir_.empty()) return scripts_dir_;
-        fs::path rd = settings_.custom_runner_dir.empty() ? runner_dir_ : fs::path(settings_.custom_runner_dir);
+        fs::path rd = (!settings_.custom_runner_dir.empty() && !custom_runner_bypassed_)
+                          ? fs::path(settings_.custom_runner_dir)
+                          : runner_dir_;
         return rd.empty() ? fs::path() : (rd / "scripts");
+    }
+    size_t TotalRecordCount() const {
+        std::lock_guard<std::mutex> lk(mtx_);
+        return records_.size();
     }
     fs::path IniConfigPath() const {
         if (!ini_.loaded_from.empty()) return fs::path(ini_.loaded_from);
@@ -384,7 +396,7 @@ public:
     }
     std::string SaveRootSource() const {
         std::lock_guard<std::mutex> lk(mtx_);
-        if (!settings_.custom_save_root.empty()) return "Custom (Saved Setting)";
+        if (!settings_.custom_save_root.empty() && !custom_save_bypassed_) return "Custom (Saved Setting)";
         return save_root_source_;
     }
     std::string GetToggleHotkey() const {
@@ -663,10 +675,17 @@ public:
             std::string tag = custom_tag;
             if (cat.empty()) {
                 if (ls.info.is_autosave) {
-                    if (ConsumeModAutosavePending()) {
-                        cat = "Mod Autosave";
-                        if (note.empty()) note = "Silent Autosave (Mod)";
-                        if (tag.empty()) tag = "Mod Autosave";
+                    bool is_manual_snap = false;
+                    if (ConsumeModAutosavePending(is_manual_snap)) {
+                        if (is_manual_snap) {
+                            cat = "Manual";
+                            if (note.empty()) note = "Manual Snapshot (Save Now)";
+                            if (tag.empty()) tag = "Snapshot";
+                        } else {
+                            cat = "Mod Autosave";
+                            if (note.empty()) note = "Silent Autosave (Mod)";
+                            if (tag.empty()) tag = "Mod Autosave";
+                        }
                     } else {
                         cat = "GTA Autosave";
                         if (note.empty()) note = "GTA 6 Built-in Autosave";
@@ -683,9 +702,10 @@ public:
         return archived_count;
     }
 
-    void MarkModAutosavePending(int window_seconds = 25) {
+    void MarkModAutosavePending(int window_seconds = 25, bool manual_snapshot = false) {
         std::lock_guard<std::mutex> lk(mtx_);
         mod_autosave_pending_until_ = std::chrono::steady_clock::now() + std::chrono::seconds(window_seconds);
+        mod_autosave_is_manual_snap_ = manual_snapshot;
     }
 
     std::vector<SaveRecord> ListRecords(bool include_deleted = false) const {
@@ -1011,19 +1031,31 @@ public:
     }
 
     // Trigger Silent Autosave immediately (never pauses game, never sends keys!)
-    void TriggerSilentAutosaveNow() {
-        if (vise_installed_) {
+    void TriggerSilentAutosaveNow(bool manual_snapshot = false) {
+        if (IsViseInstalled()) {
+            uint64_t next_nonce = 0;
             {
                 std::lock_guard<std::mutex> lk(mtx_);
-                ++settings_.vise_nonce;
-                mod_autosave_pending_until_ = std::chrono::steady_clock::now() + std::chrono::seconds(25);
-                autosave_status_ = "Triggered VISE Silent Save (" + NowIsoUtc().substr(11) + ")";
-                pending_toast_ = "Silent Autosave triggered via VISE (_REQUEST_AUTO_SAVE)";
+                uint64_t now_ts = (uint64_t)std::time(nullptr);
+                next_nonce = std::max(settings_.vise_nonce + 1, now_ts);
+                settings_.vise_nonce = next_nonce;
+                mod_autosave_pending_until_ = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+                mod_autosave_is_manual_snap_ = manual_snapshot;
+                autosave_status_ = (manual_snapshot ? "Triggered VISE Save Now (" : "Triggered VISE Silent Save (") +
+                                   NowIsoUtc().substr(11) + ")";
+                pending_toast_ = manual_snapshot
+                                     ? "Fresh Save Requested via VISE (fires in-game)"
+                                     : "Silent Autosave triggered via VISE (_REQUEST_AUTO_SAVE)";
                 SaveLibraryLocked();
             }
             WriteViseConfig();
+            Log(std::string("Triggered VISE ") + (manual_snapshot ? "Save Now" : "Silent Autosave") +
+                " (nonce=" + std::to_string(next_nonce) + ") -> " + ScriptsDir().string());
         } else {
-            int n = SyncLiveSaves(true, "Silent Timed Autosave", "Mod Autosave", "Mod Autosave");
+            int n = SyncLiveSaves(true,
+                                  manual_snapshot ? "Manual Snapshot" : "Silent Timed Autosave",
+                                  manual_snapshot ? "Snapshot" : "Mod Autosave",
+                                  manual_snapshot ? "Manual" : "Mod Autosave");
             std::lock_guard<std::mutex> lk(mtx_);
             autosave_status_ = n > 0 ? ("Saved silently at " + NowIsoUtc().substr(11))
                                      : ("No new save data at " + NowIsoUtc().substr(11));
@@ -1106,6 +1138,8 @@ private:
     std::string runner_name_ = "Auto";
     std::string save_root_source_ = "Not Found";
     bool vise_installed_ = false;
+    bool custom_runner_bypassed_ = false;
+    bool custom_save_bypassed_ = false;
     IniOverrides ini_;
     ttdb::TtdbExtractor ttdb_extractor_;
 
@@ -1115,17 +1149,20 @@ private:
     std::vector<SaveRecord> records_;
     int autosave_elapsed_sec_ = 0;
     std::chrono::steady_clock::time_point mod_autosave_pending_until_{};
+    bool mod_autosave_is_manual_snap_ = false;
     std::string autosave_status_ = "Disabled";
     std::string pending_toast_;
     std::atomic<bool> running_{false};
     std::thread bg_thread_;
 
-    bool ConsumeModAutosavePending() {
+    bool ConsumeModAutosavePending(bool& out_is_manual_snap) {
         std::lock_guard<std::mutex> lk(mtx_);
         auto now = std::chrono::steady_clock::now();
         if (mod_autosave_pending_until_ != std::chrono::steady_clock::time_point{} &&
             now <= mod_autosave_pending_until_) {
+            out_is_manual_snap = mod_autosave_is_manual_snap_;
             mod_autosave_pending_until_ = {};
+            mod_autosave_is_manual_snap_ = false;
             return true;
         }
         // Also catch cases where VISE Luau's own interval timer fires a few seconds ahead of C++
@@ -1133,6 +1170,7 @@ private:
             int target = settings_.autosave_interval_min * 60;
             if (autosave_elapsed_sec_ >= std::max(1, target - 8)) {
                 autosave_elapsed_sec_ = 0;
+                out_is_manual_snap = false;
                 return true;
             }
         }
@@ -1259,17 +1297,58 @@ private:
         std::string local = ExpandEnvUtf8(L"%LOCALAPPDATA%");
         std::string roaming = ExpandEnvUtf8(L"%APPDATA%");
 
-        std::string custom_runner, custom_scripts, custom_game;
+        std::string custom_runner, custom_save, custom_scripts, custom_game;
         {
             std::lock_guard<std::mutex> lk(mtx_);
             custom_runner = settings_.custom_runner_dir;
+            custom_save = settings_.custom_save_root;
             custom_scripts = settings_.custom_scripts_dir;
             custom_game = settings_.custom_game_dir;
         }
 
+        // Identify the active running host runner (e.g., VODKA vs LarpMoreBetter)
+        fs::path active_host_runner;
+        std::string active_host_kind;
+        if (!host_dir_.empty()) {
+            std::string hn = InferRunnerName(host_dir_);
+            if (hn == "VODKA" || hn == "LarpMoreBetter" || hn == "Victory" || HasViseLuauInDir(host_dir_)) {
+                active_host_runner = host_dir_;
+                active_host_kind = hn;
+            }
+        }
+        if (active_host_runner.empty() && !plugin_dir_.empty()) {
+            fs::path pdir = plugin_dir_.parent_path();
+            std::string pn = InferRunnerName(pdir);
+            if (pn == "VODKA" || pn == "LarpMoreBetter" || pn == "Victory" || HasViseLuauInDir(pdir)) {
+                active_host_runner = pdir;
+                active_host_kind = pn;
+            }
+        }
+
+        // Guard against cross-runner stale overrides when switching between VODKA & LarpMoreBetter!
+        bool bypass_runner = false;
+        bool bypass_save = false;
+        if (!active_host_kind.empty() && (active_host_kind == "VODKA" || active_host_kind == "LarpMoreBetter")) {
+            if (!custom_runner.empty()) {
+                std::string cr_kind = InferRunnerName(fs::path(custom_runner));
+                if ((cr_kind == "VODKA" || cr_kind == "LarpMoreBetter") && cr_kind != active_host_kind) {
+                    bypass_runner = true;
+                }
+            }
+            if (!custom_save.empty()) {
+                std::string cs_low = custom_save;
+                for (auto& ch : cs_low) ch = (char)std::tolower((unsigned char)ch);
+                bool looks_vodka = (cs_low.find("app.skuza.vodka") != std::string::npos || cs_low.find("\\vodka\\") != std::string::npos);
+                bool looks_lmb = (cs_low.find("larpmorebetter") != std::string::npos || cs_low.find("larp-more-better") != std::string::npos);
+                if ((active_host_kind == "VODKA" && looks_lmb) || (active_host_kind == "LarpMoreBetter" && looks_vodka)) {
+                    bypass_save = true;
+                }
+            }
+        }
+
         // --- 1. Detect runner directory (for VISE scripts/plugins) ---
         fs::path detected_runner;
-        if (!custom_runner.empty() && fs::is_directory(fs::path(custom_runner), ec)) {
+        if (!custom_runner.empty() && !bypass_runner && fs::is_directory(fs::path(custom_runner), ec)) {
             detected_runner = fs::path(custom_runner);
         } else {
             std::vector<fs::path> runner_candidates;
@@ -1278,7 +1357,9 @@ private:
                 runner_candidates.push_back(plugin_dir_);
                 runner_candidates.push_back(plugin_dir_.parent_path());
             }
-            if (!local.empty()) {
+            // Only probe global install dirs if we are not running in isolated test mode
+            bool isolated_test = !GetEnvUtf8(L"GTA6_SM_TEST_ISOLATE").empty();
+            if (active_host_runner.empty() && !isolated_test && !local.empty()) {
                 runner_candidates.push_back(fs::path(local) / "VODKA");
                 runner_candidates.push_back(fs::path(local) / "larp-more-better" / "bin");
                 runner_candidates.push_back(fs::path(local) / "larp-more-better");
@@ -1365,42 +1446,60 @@ private:
             save_root_ = detected_saves;
             save_root_source_ = source;
             vise_installed_ = vise_ok;
+            custom_runner_bypassed_ = bypass_runner;
+            custom_save_bypassed_ = bypass_save;
             runner_name_ = InferRunnerName(detected_runner.empty() ? host_dir_ : detected_runner);
+        }
+        if (bypass_runner || bypass_save) {
+            Log("Bypassed stale cross-runner override for active runner '" + active_host_kind +
+                "' -> runner_dir=" + detected_runner.string() + ", save_root=" + detected_saves.string());
         }
         ttdb_extractor_.Configure(custom_game.empty() ? fs::path() : fs::path(custom_game),
                                   detected_runner.empty() ? host_dir_ : detected_runner);
     }
 
     void DeployViseLuauScript() {
+        WriteViseConfig();
+    }
+
+    // Rewrites gta6_save_manager_autosave.luau directly with inline CFG_* constants so VISE's
+    // enable_luau_watch is 100% guaranteed to detect content changes & reload without require() caching.
+    void WriteViseConfig() {
         std::error_code ec;
         fs::path scripts = ScriptsDir();
-        if (scripts.empty()) return;
-        // Only deploy the Luau script when VISE is actually present (avoid cluttering non-VISE installs)
-        if (!IsViseInstalled()) return;
+        if (scripts.empty() || !IsViseInstalled()) return;
         fs::path lib = scripts / "lib";
         fs::create_directories(lib, ec);
-        fs::path script_file = scripts / "gta6_save_manager_autosave.luau";
-        bool needs_write = !fs::is_regular_file(script_file, ec);
-        if (!needs_write) {
-            std::ifstream cf(script_file);
-            std::stringstream css;
-            css << cf.rdbuf();
-            if (css.str().find("live_weather_hash") == std::string::npos) {
-                needs_write = true;
+        AppSettings s = GetSettings();
+        int interval_ms = std::clamp(s.autosave_interval_min, 1, 120) * 60 * 1000;
+
+        // Keep legacy lib/save_mgr_cfg.luau updated for backwards compatibility
+        {
+            std::ofstream f(lib / "save_mgr_cfg.luau", std::ios::trunc);
+            if (f) {
+                f << "-- Auto-updated by GTA 6 Enhanced Save Manager v" << kAppVersion << "\n"
+                  << "return {\n"
+                  << "    enabled = " << (s.autosave_enabled ? "true" : "false") << ",\n"
+                  << "    interval_ms = " << interval_ms << ",\n"
+                  << "    request_nonce = " << s.vise_nonce << ",\n"
+                  << "}\n";
             }
         }
-        if (needs_write) {
-            std::ofstream f(script_file, std::ios::trunc);
+
+        // Write main watched script atomically with inline config (guaranteed content + mtime hot-reload!)
+        fs::path script_file = scripts / "gta6_save_manager_autosave.luau";
+        fs::path script_tmp = scripts / "gta6_save_manager_autosave.luau.tmp";
+        {
+            std::ofstream f(script_tmp, std::ios::binary | std::ios::trunc);
             if (f) {
                 f << "-- GTA 6 Enhanced Save Manager v" << kAppVersion << " - 100% Silent Native Autosave + Live Weather (VISE Luau)\n"
                   << "-- Calls GTA VI native MISC::_REQUEST_AUTO_SAVE on the game script tick thread.\n"
                   << "-- Zero pause menu, zero keyboard inputs, works while moving/driving/in combat.\n"
-                  << "local cfg_ok, cfg = pcall(require, \"save_mgr_cfg\")\n"
-                  << "if not cfg_ok or type(cfg) ~= \"table\" then\n"
-                  << "    cfg = { enabled = false, interval_ms = 300000, request_nonce = 0 }\n"
-                  << "end\n"
+                  << "local CFG_ENABLED = " << (s.autosave_enabled ? "true" : "false") << "\n"
+                  << "local CFG_INTERVAL_MS = " << interval_ms << "\n"
+                  << "local CFG_REQUEST_NONCE = " << s.vise_nonce << "\n"
                   << "local last_handled_nonce = tonumber(vise.storage.get(\"last_handled_nonce\")) or 0\n"
-                  << "local pending_request = (type(cfg.request_nonce) == \"number\" and cfg.request_nonce > last_handled_nonce)\n"
+                  << "local pending_request = (CFG_REQUEST_NONCE > 0 and CFG_REQUEST_NONCE ~= last_handled_nonce)\n"
                   << "local elapsed_sec = 0.0\n"
                   << "local weather_elapsed = 0.0\n"
                   << "local last_weather_hash = tonumber(vise.storage.get(\"live_weather_hash\")) or 0\n"
@@ -1440,14 +1539,14 @@ private:
                   << "        if try_silent_autosave(\"manager_trigger\") then\n"
                   << "            pending_request = false\n"
                   << "            elapsed_sec = 0.0\n"
-                  << "            last_handled_nonce = tonumber(cfg.request_nonce) or last_handled_nonce\n"
+                  << "            last_handled_nonce = CFG_REQUEST_NONCE\n"
                   << "            vise.storage.set(\"last_handled_nonce\", last_handled_nonce)\n"
                   << "        end\n"
                   << "        return\n"
                   << "    end\n"
-                  << "    if cfg.enabled then\n"
+                  << "    if CFG_ENABLED then\n"
                   << "        elapsed_sec = elapsed_sec + step\n"
-                  << "        local target_sec = (tonumber(cfg.interval_ms) or 300000) / 1000.0\n"
+                  << "        local target_sec = (CFG_INTERVAL_MS or 300000) / 1000.0\n"
                   << "        if elapsed_sec >= target_sec then\n"
                   << "            if try_silent_autosave(\"timed_interval\") then\n"
                   << "                elapsed_sec = 0.0\n"
@@ -1455,35 +1554,14 @@ private:
                   << "        end\n"
                   << "    end\n"
                   << "end)\n"
-                  << "vise.log(string.format(\"GTA6SaveManager: VISE silent autosave v" << kAppVersion << " ready (enabled=%s, interval_ms=%d, nonce=%d)\",\n"
-                  << "    tostring(cfg.enabled), tonumber(cfg.interval_ms) or 300000, tonumber(cfg.request_nonce) or 0))\n";
+                  << "vise.log(string.format(\"GTA6SaveManager: VISE silent autosave v" << kAppVersion << " ready (enabled=%s, interval_ms=%d, nonce=%d, pending=%s)\",\n"
+                  << "    tostring(CFG_ENABLED), CFG_INTERVAL_MS, CFG_REQUEST_NONCE, tostring(pending_request)))\n";
             }
         }
-        WriteViseConfig();
-    }
-
-    void WriteViseConfig() {
-        std::error_code ec;
-        fs::path scripts = ScriptsDir();
-        if (scripts.empty() || !IsViseInstalled()) return;
-        fs::path lib = scripts / "lib";
-        fs::create_directories(lib, ec);
-        AppSettings s = GetSettings();
-        {
-            std::ofstream f(lib / "save_mgr_cfg.luau");
-            if (f) {
-                f << "-- Auto-updated by GTA 6 Enhanced Save Manager v" << kAppVersion << "\n"
-                  << "return {\n"
-                  << "    enabled = " << (s.autosave_enabled ? "true" : "false") << ",\n"
-                  << "    interval_ms = " << (s.autosave_interval_min * 60 * 1000) << ",\n"
-                  << "    request_nonce = " << s.vise_nonce << ",\n"
-                  << "}\n";
-            }
-        }
-        // Touch main watched script so VISE's enable_luau_watch hot-reloads config immediately
-        fs::path script_file = scripts / "gta6_save_manager_autosave.luau";
-        if (fs::is_regular_file(script_file, ec)) {
-            fs::last_write_time(script_file, fs::file_time_type::clock::now(), ec);
+        fs::rename(script_tmp, script_file, ec);
+        if (ec) {
+            fs::copy_file(script_tmp, script_file, fs::copy_options::overwrite_existing, ec);
+            fs::remove(script_tmp, ec);
         }
     }
 

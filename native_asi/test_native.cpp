@@ -11,6 +11,8 @@
 namespace fs = std::filesystem;
 
 int main() {
+    // Isolate unit tests so host VODKA / LarpMoreBetter installations are never touched
+    SetEnvironmentVariableW(L"GTA6_SM_TEST_ISOLATE", L"1");
     // 1. Verify read-only ASAV v2 + AES-256-CTR + LZ4 + JSAV v3 decode against local safety backup (if present)
     fs::path backup_dir;
     if (const char* env_dir = std::getenv("GTA6_SAFETY_BACKUP_DIR"); env_dir && *env_dir) {
@@ -69,8 +71,12 @@ int main() {
         f.write((const char*)hdr.data(), (std::streamsize)hdr.size());
     }
 
+    fs::path iso_host = tmp / "mock_host";
+    fs::path iso_plugins = iso_host / "plugins";
+    fs::create_directories(iso_plugins, ec);
+
     {
-        savemgr::SaveManager mgr(tmp / "mgr_data");
+        savemgr::SaveManager mgr(tmp / "mgr_data", iso_plugins, iso_host);
         auto s = mgr.GetSettings();
         s.custom_save_root = (tmp / "mock_saves").string();
         mgr.UpdateSettings(s);
@@ -212,7 +218,7 @@ int main() {
 
     // 7. Test configurable retention caps (Autosave cap + Global Max Saves + Empty Trash) & thumbnail cleanup!
     {
-        savemgr::SaveManager ret_mgr(tmp / "ret_mgr_data");
+        savemgr::SaveManager ret_mgr(tmp / "ret_mgr_data", iso_plugins, iso_host);
         auto s = ret_mgr.GetSettings();
         s.custom_save_root = (tmp / "mock_saves").string();
         ret_mgr.UpdateSettings(s);
@@ -320,7 +326,7 @@ int main() {
 
         // Case A: Mod Autosave pending window active -> classified as Mod Autosave
         {
-            savemgr::SaveManager orig_mgr(tmp / "orig_mgr_data_a");
+            savemgr::SaveManager orig_mgr(tmp / "orig_mgr_data_a", iso_plugins, iso_host);
             auto os = orig_mgr.GetSettings();
             os.custom_save_root = auto_mock_root.string();
             orig_mgr.UpdateSettings(os);
@@ -340,7 +346,7 @@ int main() {
 
         // Case B: No Mod Autosave pending -> built-in game autosave classified as GTA Autosave
         {
-            savemgr::SaveManager orig_mgr_b(tmp / "orig_mgr_data_b");
+            savemgr::SaveManager orig_mgr_b(tmp / "orig_mgr_data_b", iso_plugins, iso_host);
             auto os = orig_mgr_b.GetSettings();
             os.custom_save_root = auto_mock_root.string();
             orig_mgr_b.UpdateSettings(os);
@@ -421,6 +427,65 @@ int main() {
         assert(mission_art::TimeOfDayPeriod("23:10") == "Night");
         assert(std::string(savemgr::kAppVersion) == "4.1.0");
         std::printf("[PASS] v4.1.0 Split artwork, GTA 6 weather hash resolver & 12h clock helpers!\n");
+    }
+
+    // 11. Regression test: Cross-runner stale override guard + Inline VISE Luau hot-reload
+    {
+        fs::path fake_vodka = tmp / "FakeVODKA";
+        fs::path fake_vodka_plugins = fake_vodka / "plugins";
+        fs::path fake_vodka_saves = tmp / "fake_vodka_data" / "7952987A" / "saves";
+        fs::path fake_lmb_root = tmp / "xr_LarpMoreBetter-0.8.1";
+        fs::path fake_lmb = fake_lmb_root / "bin";
+        fs::path fake_lmb_saves = fake_lmb_root / "data" / "7952987A" / "saves";
+        fs::create_directories(fake_vodka_plugins, ec);
+        fs::create_directories(fake_vodka_saves, ec);
+        fs::create_directories(fake_lmb / "plugins", ec);
+        fs::create_directories(fake_lmb_saves, ec);
+        { std::ofstream f(fake_vodka / "vodka.exe"); f << "stub"; }
+        { std::ofstream f(fake_vodka_plugins / "vise-luau.asi"); f << "stub"; }
+        { std::ofstream f(fake_lmb / "plugins" / "vise-luau.asi"); f << "stub"; }
+        { std::ofstream f(fake_lmb_root / "lmb.toml"); f << "[meta]\n"; }
+
+        // Pre-seed library.json with stale LarpMoreBetter overrides
+        fs::path xr_data = tmp / "xr_data";
+        fs::create_directories(xr_data / "data", ec);
+        {
+            using V = json_mini::Value;
+            V root = V::Object();
+            V st = V::Object();
+            st.obj["autosave_enabled"] = V::Bool(true);
+            st.obj["custom_runner_dir"] = V::String(fake_lmb.string());
+            st.obj["custom_save_root"] = V::String(fake_lmb_saves.string());
+            root.obj["settings"] = std::move(st);
+            root.obj["records"] = V::Array();
+            std::ofstream f(xr_data / "data" / "library.json");
+            f << json_mini::Dump(root, 2);
+        }
+
+        // Launch inside VODKA with LARP_DATA_DIR pointing to VODKA's data dir
+        SetEnvironmentVariableW(L"LARP_DATA_DIR", (tmp / "fake_vodka_data").wstring().c_str());
+        savemgr::SaveManager xr_mgr(xr_data, fake_vodka_plugins, fake_vodka);
+        SetEnvironmentVariableW(L"LARP_DATA_DIR", nullptr);
+
+        // Active VODKA runner MUST bypass stale LarpMoreBetter overrides!
+        assert(xr_mgr.RunnerName() == "VODKA");
+        assert(fs::equivalent(xr_mgr.RunnerDir(), fake_vodka));
+        assert(fs::equivalent(xr_mgr.SaveRoot(), fake_vodka_saves));
+
+        // TriggerSilentAutosaveNow MUST write inline CFG_REQUEST_NONCE & ~= directly into VODKA's watched .luau!
+        xr_mgr.TriggerSilentAutosaveNow(false);
+        fs::path vscript = fake_vodka / "scripts" / "gta6_save_manager_autosave.luau";
+        assert(fs::is_regular_file(vscript));
+        std::ifstream sf(vscript);
+        std::stringstream sss;
+        sss << sf.rdbuf();
+        std::string luau = sss.str();
+        assert(luau.find("local CFG_ENABLED = true") != std::string::npos);
+        assert(luau.find("CFG_REQUEST_NONCE ~= last_handled_nonce") != std::string::npos);
+        assert(luau.find("local CFG_REQUEST_NONCE = 0\n") == std::string::npos);
+        // Must NOT have touched LarpMoreBetter's scripts!
+        assert(!fs::exists(fake_lmb / "scripts" / "gta6_save_manager_autosave.luau"));
+        std::printf("[PASS] Cross-runner stale override guard + inline VISE Luau hot-reload!\n");
     }
 
     fs::remove_all(tmp, ec);
