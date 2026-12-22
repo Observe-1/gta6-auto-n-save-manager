@@ -339,9 +339,10 @@ int main() {
 
             assert(orig_mgr.SyncLiveSaves(true, "GTA 6 Built-in Autosave", "GTA Autosave", "GTA Autosave") == 1);
             assert(orig_mgr.SyncLiveSaves(true, "Manual Save", "", "Manual") == 1);
-            assert(orig_mgr.SetAutosavePoolCap(1) == 1);  // evicts oldest autosave (Mod or GTA), never touches Manual!
+            // Independent caps: 1 Mod Auto + 1 GTA Auto + 1 Manual all kept when each autosave cap is 1!
+            assert(orig_mgr.SetAutosavePoolCap(1) == 0);
             auto after_cap = orig_mgr.ListRecords(false);
-            assert(after_cap.size() == 2);
+            assert(after_cap.size() == 3);
         }
 
         // Case B: No Mod Autosave pending -> built-in game autosave classified as GTA Autosave
@@ -425,8 +426,8 @@ int main() {
         assert(mission_art::TimeOfDayPeriod("10:32") == "Morning");
         assert(mission_art::TimeOfDayPeriod("18:45") == "Sunset");
         assert(mission_art::TimeOfDayPeriod("23:10") == "Night");
-        assert(std::string(savemgr::kAppVersion) == "4.1.1");
-        std::printf("[PASS] v4.1.1 Split artwork, GTA 6 weather hash resolver & 12h clock helpers!\n");
+        assert(std::string(savemgr::kAppVersion) == "4.2.0");
+        std::printf("[PASS] v4.2.0 Split artwork, GTA 6 weather hash resolver & 12h clock helpers!\n");
     }
 
     // 11. Regression test: Cross-runner stale override guard + Inline VISE Luau hot-reload
@@ -534,7 +535,8 @@ int main() {
 
         savemgr::SaveManager rmgr(r_data, iso_plugins, iso_host);
         rmgr.SetCustomSaveRoot((tmp / "reg_saves").string());
-        rmgr.SetAutosavePoolCap(2);
+        rmgr.SetGtaAutosaveCap(1);
+        rmgr.SetModAutosaveCap(1);
 
         // Initial sync archives v1 as GTA Autosave
         assert(rmgr.SyncLiveSaves(false) == 1);
@@ -560,7 +562,7 @@ int main() {
         assert(savemgr::ClassifySaveOrigin(recs2[0]) == savemgr::SaveOrigin::ModAutosave);
 
         // Next save v3 WITHOUT triggering Mod Autosave -> MUST be GtaAutosave,
-        // and because pool cap == 2, TotalRecordCount() stays 2 while LibraryRevision() STILL increases!
+        // and because gta_autosave_cap == 1, TotalRecordCount() stays 2 while LibraryRevision() STILL increases!
         write_mock_autosave(r_sarc15 / "v3", "v3_gta_auto_payload");
         size_t count_before_v3 = rmgr.TotalRecordCount();
         uint64_t rev_before_v3 = rmgr.LibraryRevision();
@@ -571,6 +573,192 @@ int main() {
         assert(savemgr::ClassifySaveOrigin(recs3[0]) == savemgr::SaveOrigin::GtaAutosave);
 
         std::printf("[PASS] Mod Autosave delayed-flush classification & full-pool LibraryRevision auto-refresh!\n");
+    }
+
+    // 13. v4.2.0 tests: Toast levels, granular storage limits (GTA/Mod/Manual/Combined),
+    //     Unbound autosave hotkey, INI round-trip, and legacy library.json migration
+    {
+        using TL = savemgr::ToastLevel;
+        assert(savemgr::ParseToastLevel("off") == TL::Off);
+        assert(savemgr::ParseToastLevel("NONE") == TL::Off);
+        assert(savemgr::ParseToastLevel("errors") == TL::Error);
+        assert(savemgr::ParseToastLevel("Error") == TL::Error);
+        assert(savemgr::ParseToastLevel("warnings") == TL::Warning);
+        assert(savemgr::ParseToastLevel("warn") == TL::Warning);
+        assert(savemgr::ParseToastLevel("info") == TL::Info);
+        assert(savemgr::ParseToastLevel("all") == TL::Info);
+        assert(savemgr::ParseToastLevel("invalid_val", TL::Warning) == TL::Warning);
+
+        assert(!savemgr::ShouldShowToast(TL::Error, TL::Off));
+        assert(!savemgr::ShouldShowToast(TL::Warning, TL::Off));
+        assert(!savemgr::ShouldShowToast(TL::Info, TL::Off));
+        assert(savemgr::ShouldShowToast(TL::Error, TL::Error));
+        assert(!savemgr::ShouldShowToast(TL::Warning, TL::Error));
+        assert(!savemgr::ShouldShowToast(TL::Info, TL::Error));
+        assert(savemgr::ShouldShowToast(TL::Error, TL::Warning));
+        assert(savemgr::ShouldShowToast(TL::Warning, TL::Warning));
+        assert(!savemgr::ShouldShowToast(TL::Info, TL::Warning));
+        assert(savemgr::ShouldShowToast(TL::Error, TL::Info));
+        assert(savemgr::ShouldShowToast(TL::Warning, TL::Info));
+        assert(savemgr::ShouldShowToast(TL::Info, TL::Info));
+
+        // Unbound hotkey parsing & guards
+        assert(savemgr::IsUnboundHotkey("Unbound"));
+        assert(savemgr::IsUnboundHotkey("none"));
+        assert(savemgr::IsUnboundHotkey("OFF"));
+        assert(savemgr::IsUnboundHotkey("disabled"));
+        assert(!savemgr::IsUnboundHotkey("F8"));
+        assert(savemgr::ParseVirtualKey("Unbound", VK_F8) == 0);
+        assert(savemgr::ParseVirtualKey("none", VK_F8) == 0);
+
+        // Granular per-origin caps + thumbnail cleanup + Pre-Swap / Favorite protection
+        fs::path g_data = tmp / "v42_gran_data";
+        {
+            savemgr::SaveManager gmgr(g_data, iso_plugins, iso_host);
+            gmgr.SetCustomSaveRoot((tmp / "mock_saves").string());
+
+            auto add_save = [&](const std::string& note, const std::string& cat) {
+                assert(gmgr.SyncLiveSaves(true, note, "", cat) == 1);
+                auto recs = gmgr.ListRecords(false);
+                std::string nid;
+                int max_slot = -1;
+                for (const auto& r : recs) {
+                    if (r.slot_number > max_slot) { max_slot = r.slot_number; nid = r.id; }
+                }
+                std::ofstream tf(gmgr.ThumbnailsDir() / (nid + ".jpg"));
+                tf << "thumb";
+                return nid;
+            };
+
+            std::string g1 = add_save("GTA 1", "GTA Autosave");
+            std::string g2 = add_save("GTA 2", "GTA Autosave");
+            std::string m1 = add_save("Mod 1", "Mod Autosave");
+            std::string m2 = add_save("Mod 2", "Mod Autosave");
+            std::string mn1 = add_save("Manual 1", "Manual");
+            std::string mn2 = add_save("Manual 2", "Manual");
+            std::string fav = add_save("Fav Manual", "Manual");
+            assert(gmgr.ToggleFavorite(fav));
+            std::string pre = add_save("PreSwap 1", "Mission Backup");
+
+            auto c0 = gmgr.GetSaveCounts();
+            assert(c0.gta_auto == 2 && c0.mod_auto == 2 && c0.manual == 2 &&
+                   c0.pre_swap == 1 && c0.protected_cnt == 1 && c0.total_unlocked == 7 && c0.total_active == 8);
+
+            // Cap GTA Autosaves to 1 -> evicts only g1 (+ thumb)
+            assert(gmgr.SetGtaAutosaveCap(1) == 1);
+            assert(!fs::exists(gmgr.ThumbnailsDir() / (g1 + ".jpg")));
+            assert(fs::exists(gmgr.ThumbnailsDir() / (g2 + ".jpg")));
+            assert(fs::exists(gmgr.ThumbnailsDir() / (m1 + ".jpg")));
+            assert(fs::exists(gmgr.ThumbnailsDir() / (mn1 + ".jpg")));
+
+            // Cap Mod Autosaves to 1 -> evicts only m1 (+ thumb)
+            assert(gmgr.SetModAutosaveCap(1) == 1);
+            assert(!fs::exists(gmgr.ThumbnailsDir() / (m1 + ".jpg")));
+            assert(fs::exists(gmgr.ThumbnailsDir() / (m2 + ".jpg")));
+
+            // Cap Manual Saves to 1 -> evicts only mn1 (+ thumb), never PreSwap or Favorite!
+            assert(gmgr.SetManualSaveCap(1) == 1);
+            assert(!fs::exists(gmgr.ThumbnailsDir() / (mn1 + ".jpg")));
+            assert(fs::exists(gmgr.ThumbnailsDir() / (mn2 + ".jpg")));
+            assert(fs::exists(gmgr.ThumbnailsDir() / (pre + ".jpg")));
+            assert(fs::exists(gmgr.ThumbnailsDir() / (fav + ".jpg")));
+
+            // Combined cap = 2 unlocked -> evicts oldest 2 unlocked (g2, m2), keeps mn2 + pre + fav
+            assert(gmgr.SetMaxTotalSaves(2) == 2);
+            auto c1 = gmgr.GetSaveCounts();
+            assert(c1.total_unlocked == 2 && c1.protected_cnt == 1 && c1.total_active == 3);
+            assert(!fs::exists(gmgr.ThumbnailsDir() / (g2 + ".jpg")));
+            assert(!fs::exists(gmgr.ThumbnailsDir() / (m2 + ".jpg")));
+            assert(fs::exists(gmgr.ThumbnailsDir() / (mn2 + ".jpg")));
+            assert(fs::exists(gmgr.ThumbnailsDir() / (pre + ".jpg")));
+            assert(fs::exists(gmgr.ThumbnailsDir() / (fav + ".jpg")));
+
+            // Toast level & Unbound autosave hotkey (and refusal to unbind menu toggle)
+            gmgr.SetToastLevel(TL::Warning);
+            assert(gmgr.GetToastLevel() == TL::Warning);
+            gmgr.SetHotkeys("Unbound", "Unbound");
+            assert(gmgr.GetToggleHotkey() == "F2");
+            assert(gmgr.GetAutosaveHotkey() == "Unbound");
+            assert(gmgr.GetAutosaveHotkeyVk() == 0);
+        }
+
+        // Reload from persisted library.json & verify settings survived + INI contents match
+        {
+            std::ifstream ini_f(g_data / "GTA6SaveManager.ini");
+            std::stringstream iss; iss << ini_f.rdbuf();
+            std::string ini_txt = iss.str();
+            assert(ini_txt.find("autosave = Unbound") != std::string::npos);
+            assert(ini_txt.find("toast_level = warnings") != std::string::npos);
+            assert(ini_txt.find("gta_autosave_cap = 1") != std::string::npos);
+            assert(ini_txt.find("mod_autosave_cap = 1") != std::string::npos);
+            assert(ini_txt.find("manual_save_cap = 1") != std::string::npos);
+            assert(ini_txt.find("max_total_saves = 2") != std::string::npos);
+
+            savemgr::SaveManager gmgr2(g_data, iso_plugins, iso_host);
+            auto s = gmgr2.GetSettings();
+            assert(s.gta_autosave_cap == 1);
+            assert(s.mod_autosave_cap == 1);
+            assert(s.manual_save_cap == 1);
+            assert(s.max_total_saves == 2);
+            assert(s.toast_level == TL::Warning);
+            assert(s.show_toast_notifications == true);
+            assert(gmgr2.GetAutosaveHotkey() == "Unbound");
+            assert(gmgr2.GetAutosaveHotkeyVk() == 0);
+        }
+
+        // Legacy library.json migration (rotating_pool_cap + show_toast_notifications bool)
+        fs::path leg_data = tmp / "v42_legacy_data";
+        fs::create_directories(leg_data / "data", ec);
+        {
+            using V = json_mini::Value;
+            V root = V::Object();
+            V st = V::Object();
+            st.obj["rotating_pool_cap"] = V::Int(7);
+            st.obj["show_toast_notifications"] = V::Bool(false);
+            root.obj["settings"] = std::move(st);
+            root.obj["records"] = V::Array();
+            std::ofstream f(leg_data / "data" / "library.json");
+            f << json_mini::Dump(root, 2);
+        }
+        {
+            savemgr::SaveManager lmgr(leg_data, iso_plugins, iso_host);
+            auto ls = lmgr.GetSettings();
+            assert(ls.gta_autosave_cap == 7);
+            assert(ls.mod_autosave_cap == 7);
+            assert(ls.manual_save_cap == 0);
+            assert(ls.toast_level == TL::Off);
+            assert(!ls.show_toast_notifications);
+        }
+
+        // INI parsing for [notifications], [retention], and [hotkeys] autosave = Unbound
+        fs::path ini42_dir = tmp / "v42_ini_plugin";
+        fs::create_directories(ini42_dir, ec);
+        {
+            std::ofstream f(ini42_dir / "GTA6SaveManager.ini");
+            f << "[hotkeys]\n"
+              << "toggle = F5\n"
+              << "autosave = none\n"
+              << "[notifications]\n"
+              << "toast_level = errors\n"
+              << "[retention]\n"
+              << "gta_autosave_cap = 8\n"
+              << "mod_autosave_cap = 12\n"
+              << "manual_save_cap = 20\n"
+              << "max_total_saves = 40\n";
+        }
+        {
+            savemgr::SaveManager imgr(tmp / "v42_ini_data", ini42_dir, ini42_dir);
+            auto is = imgr.GetSettings();
+            assert(imgr.GetToggleHotkey() == "F5");
+            assert(imgr.GetAutosaveHotkey() == "Unbound");
+            assert(imgr.GetAutosaveHotkeyVk() == 0);
+            assert(is.toast_level == TL::Error);
+            assert(is.gta_autosave_cap == 8);
+            assert(is.mod_autosave_cap == 12);
+            assert(is.manual_save_cap == 20);
+            assert(is.max_total_saves == 40);
+        }
+        std::printf("[PASS] v4.2.0 Toast levels, granular storage caps, Unbound hotkey, INI & legacy migration!\n");
     }
 
     fs::remove_all(tmp, ec);

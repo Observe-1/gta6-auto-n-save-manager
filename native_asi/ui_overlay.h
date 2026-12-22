@@ -154,8 +154,8 @@ public:
 
             int toggle_vk = mgr_.GetToggleHotkeyVk();
             int auto_vk = mgr_.GetAutosaveHotkeyVk();
-            bool tk = (GetAsyncKeyState(toggle_vk) & 0x8000) != 0;
-            bool ak = (GetAsyncKeyState(auto_vk) & 0x8000) != 0;
+            bool tk = (toggle_vk > 0) && ((GetAsyncKeyState(toggle_vk) & 0x8000) != 0);
+            bool ak = (auto_vk > 0) && ((GetAsyncKeyState(auto_vk) & 0x8000) != 0);
             bool combo = false;
             if (pXInputGetState) {
                 for (DWORD i = 0; i < 4; ++i) {
@@ -174,15 +174,16 @@ public:
             if (ak && !prev_auto) {
                 auto s = mgr_.GetSettings();
                 mgr_.SetAutosaveEnabled(!s.autosave_enabled);
-                ShowToast(s.autosave_enabled ? "Silent Autosave paused" : "Silent Autosave enabled");
+                ShowToast(s.autosave_enabled ? "Silent Autosave paused" : "Silent Autosave enabled",
+                          savemgr::ToastLevel::Info);
                 if (visible_) InvalidateRect(hwnd_, nullptr, FALSE);
             }
             prev_toggle = tk;
             prev_auto = ak;
             prev_combo = combo;
 
-            std::string toast = mgr_.GetLastToast();
-            if (!toast.empty()) ShowToast(toast);
+            savemgr::ToastMessage toast;
+            if (mgr_.GetLastToast(toast)) ShowToast(toast.text, toast.level);
 
             Sleep(25);
         }
@@ -223,9 +224,11 @@ public:
         }
     }
 
-    void ShowToast(const std::string& text) {
+    void ShowToast(const std::string& text, savemgr::ToastLevel level = savemgr::ToastLevel::Info) {
         if (!toast_hwnd_) return;
+        if (!savemgr::ShouldShowToast(level, mgr_.GetToastLevel())) return;
         toast_text_ = text;
+        toast_level_ = level;
         toast_ticks_left_ = 4;
         int sw = GetSystemMetrics(SM_CXSCREEN);
         const int tw = 450, th = 44;
@@ -261,6 +264,7 @@ private:
     std::vector<HitButton> buttons_;
 
     std::string toast_text_;
+    savemgr::ToastLevel toast_level_ = savemgr::ToastLevel::Info;
     int toast_ticks_left_ = 0;
 
     mission_art::ImageCache img_cache_;
@@ -318,7 +322,7 @@ private:
         hwnd_ = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_APPWINDOW,
             L"GTA6SaveMgrNativeOverlayV4",
-            L"GTA 6 Save Manager v4.1.1",
+            L"GTA 6 Save Manager v4.2.0",
             WS_POPUP,
             80, 60, 1340, 840,
             nullptr, nullptr, hInst_, this);
@@ -476,7 +480,7 @@ private:
                 lx += 40;
             }
             DrawTextUtf8(hdc, "Save Manager", {lx, 12, lx + 140, 36}, T_PRIMARY, f_title_);
-            DrawTextUtf8(hdc, "v4.1.1  •  " + mgr_.RunnerName(), {lx, 35, lx + 210, 52}, T_MUTED, f_small_);
+            DrawTextUtf8(hdc, "v4.2.0  •  " + mgr_.RunnerName(), {lx, 35, lx + 210, 52}, T_MUTED, f_small_);
 
             // 4 Clean Center Navigation Tabs with crisp underline indicator
             struct NavItem { Tab t; const char* id; const char* lbl; const char* tip; };
@@ -530,6 +534,8 @@ private:
 
             // Quiet Autosave status dot pill in header
             auto st = mgr_.GetSettings();
+            std::string auto_hk = mgr_.GetAutosaveHotkey();
+            bool auto_unbound = savemgr::IsUnboundHotkey(auto_hk);
             RECT autoPill{rx - 104, 17, rx, 43};
             mission_art::FillRoundedRect(g, autoPill, 13.0f,
                                          st.autosave_enabled ? Gdiplus::Color(28, 34, 197, 94) : C_CARD_SUB());
@@ -538,7 +544,9 @@ private:
             DrawTextUtf8(hdc, st.autosave_enabled ? "Auto ON" : "Auto OFF",
                          {autoPill.left + 24, autoPill.top, autoPill.right - 8, autoPill.bottom},
                          st.autosave_enabled ? T_GREEN : T_MUTED, f_small_, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-            buttons_.push_back({autoPill, "toggle_auto", "Quick-toggle silent background autosaving (" + mgr_.GetAutosaveHotkey() + ")."});
+            buttons_.push_back({autoPill, "toggle_auto",
+                                auto_unbound ? "Quick-toggle silent background autosaving."
+                                             : ("Quick-toggle silent background autosaving (" + auto_hk + ").")});
 
             // ---- Main Workspace ----
             RECT content{20, 76, W - 20, H - 38};
@@ -554,7 +562,8 @@ private:
             std::string foot = !active_tooltip_.empty() ? active_tooltip_
                                : (!status_banner_.empty() ? status_banner_
                                   : (mgr_.GetToggleHotkey() + " or LB + Down to toggle  •  " +
-                                     mgr_.GetAutosaveHotkey() + " toggles Silent Autosave"));
+                                     (auto_unbound ? "Autosave hotkey unbound"
+                                                   : (auto_hk + " toggles Silent Autosave"))));
             DrawTextUtf8(hdc, foot, {20, H - 28, W - 20, H - 2},
                          !active_tooltip_.empty() ? T_ACCENT : T_MUTED, f_small_);
 
@@ -1258,12 +1267,15 @@ private:
     // ==================== TAB 2: AUTOSAVE ====================
     void PaintAutosave(Gdiplus::Graphics& g, HDC hdc, RECT area) {
         auto st = mgr_.GetSettings();
+        auto counts = mgr_.GetSaveCounts();
+        std::string auto_hk = mgr_.GetAutosaveHotkey();
+        bool auto_unbound = savemgr::IsUnboundHotkey(auto_hk);
         int cw = std::min(760, (int)(area.right - area.left));
         int cx = area.left + ((area.right - area.left) - cw) / 2;
-        int y = area.top + 18;
+        int y = area.top + 16;
 
         // Main Calm Control Card
-        RECT card{cx, y, cx + cw, y + 394};
+        RECT card{cx, y, cx + cw, y + 454};
         mission_art::FillRoundedRect(g, card, 14.0f, C_CARD(), C_HAIRLINE());
 
         int x = card.left + 28, innerW = cw - 56, cy = card.top + 24;
@@ -1274,12 +1286,13 @@ private:
         // Modern Pill Toggle Switch (top right of card)
         DrawToggleSwitch(g, {card.right - 28 - 58, cy + 8, card.right - 28, cy + 38},
                          st.autosave_enabled, "toggle_auto",
-                         "Turn silent timed autosaving ON or OFF (" + mgr_.GetAutosaveHotkey() + ").");
+                         auto_unbound ? "Turn silent timed autosaving ON or OFF."
+                                      : ("Turn silent timed autosaving ON or OFF (" + auto_hk + ")."));
 
-        cy += 72;
+        cy += 70;
         Gdiplus::Pen divPen(C_HAIRLINE(), 1.0f);
         g.DrawLine(&divPen, x, cy, x + innerW, cy);
-        cy += 18;
+        cy += 16;
 
         // Interval Picker
         DrawTextUtf8(hdc, "Save every", {x, cy, x + 160, cy + 20}, T_SECONDARY, f_bold_);
@@ -1288,7 +1301,7 @@ private:
         int px = x;
         for (int m : presets) {
             bool act = (st.autosave_interval_min == m);
-            DrawPillBtn(g, hdc, {px, cy, px + 96, cy + 36}, "int_" + std::to_string(m),
+            DrawPillBtn(g, hdc, {px, cy, px + 96, cy + 34}, "int_" + std::to_string(m),
                         std::to_string(m) + " min",
                         "Trigger a silent autosave every " + std::to_string(m) + " minutes.",
                         act ? C_ACCENT_BG() : C_CARD_SUB(), act ? C_ACCENT_BG() : C_CARD_HOV(),
@@ -1297,31 +1310,41 @@ private:
             px += 106;
         }
 
-        cy += 50;
+        cy += 48;
 
-        // Autosave Retention Cap ("How many autosaves to keep")
-        DrawTextUtf8(hdc, "How many autosaves to keep (auto-deletes oldest & screenshots)",
-                     {x, cy, x + innerW, cy + 20}, T_SECONDARY, f_bold_);
-        cy += 26;
-        int caps[] = {5, 10, 15, 25, 50, 0};
-        int rx = x;
-        for (int c : caps) {
-            bool act = (st.rotating_pool_cap == c);
-            std::string lbl = (c == 0) ? "Keep All" : (std::to_string(c) + " saves");
-            std::string tip = (c == 0)
-                                  ? "Never auto-delete old autosaves."
-                                  : ("Keep the newest " + std::to_string(c) + " unlocked autosaves; older ones & screenshots are deleted automatically.");
-            int bw = (c == 0) ? 94 : 84;
-            DrawPillBtn(g, hdc, {rx, cy, rx + bw, cy + 34}, "acap_" + std::to_string(c), lbl, tip,
-                        act ? C_ACCENT_BG() : C_CARD_SUB(), act ? C_ACCENT_BG() : C_CARD_HOV(),
-                        act ? T_ACCENT : T_SECONDARY,
-                        act ? Gdiplus::Color(130, 56, 189, 248) : C_HAIRLINE(), 9.0f, f_small_);
-            rx += bw + 8;
-        }
+        auto draw_cap_row = [&](const char* label, const char* id_prefix, const char* kind_name,
+                                int current_cap, int current_cnt) {
+            DrawTextUtf8(hdc, label, {x, cy, x + innerW - 180, cy + 20}, T_SECONDARY, f_bold_);
+            std::string cnt_str = std::to_string(current_cnt) + " / " +
+                                  (current_cap == 0 ? "Unlimited" : std::to_string(current_cap)) + " unlocked";
+            DrawTextUtf8(hdc, cnt_str, {x + innerW - 180, cy, x + innerW, cy + 20}, T_MUTED, f_small_,
+                         DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+            cy += 24;
+            int caps[] = {5, 10, 15, 25, 50, 0};
+            int rx = x;
+            for (int c : caps) {
+                bool act = (current_cap == c);
+                std::string lbl = (c == 0) ? "Unlimited" : std::to_string(c);
+                std::string tip = (c == 0)
+                                      ? (std::string("Never auto-delete unlocked ") + kind_name + ".")
+                                      : ("Keep the newest " + std::to_string(c) + " unlocked " + kind_name +
+                                         "; older ones & screenshots delete automatically.");
+                int bw = (c == 0) ? 84 : 64;
+                DrawPillBtn(g, hdc, {rx, cy, rx + bw, cy + 32}, std::string(id_prefix) + std::to_string(c), lbl, tip,
+                            act ? C_ACCENT_BG() : C_CARD_SUB(), act ? C_ACCENT_BG() : C_CARD_HOV(),
+                            act ? T_ACCENT : T_SECONDARY,
+                            act ? Gdiplus::Color(130, 56, 189, 248) : C_HAIRLINE(), 8.0f, f_small_);
+                rx += bw + 6;
+            }
+            cy += 44;
+        };
 
-        cy += 50;
+        draw_cap_row("Mod Autosaves to keep", "macap_", "Mod Autosaves", st.mod_autosave_cap, counts.mod_auto);
+        draw_cap_row("GTA 6 Autosaves to keep", "gcap_", "GTA 6 Autosaves", st.gta_autosave_cap, counts.gta_auto);
+
+        cy += 4;
         g.DrawLine(&divPen, x, cy, x + innerW, cy);
-        cy += 18;
+        cy += 16;
 
         // Live Countdown + Save Now CTA
         int rem = mgr_.GetAutosaveRemainingSec();
@@ -1333,9 +1356,9 @@ private:
         }
         DrawTextUtf8(hdc, cbuf, {x, cy, x + innerW - 150, cy + 24},
                      st.autosave_enabled ? T_GREEN : T_MUTED, f_title_);
-        std::string capDesc = (st.rotating_pool_cap == 0)
-                                  ? "Keeping all autosaves — Manual & ★ Favorites are never touched."
-                                  : ("Keeping your last " + std::to_string(st.rotating_pool_cap) + " autosaves — Manual & ★ Favorites are never touched.");
+        std::string capDesc = "Mod Auto: " + (st.mod_autosave_cap == 0 ? "∞" : std::to_string(st.mod_autosave_cap)) +
+                              "  •  GTA Auto: " + (st.gta_autosave_cap == 0 ? "∞" : std::to_string(st.gta_autosave_cap)) +
+                              "  •  Manual & Combined limits in Settings  •  ★ Favorites safe";
         std::string stLine = mgr_.GetAutosaveStatus();
         if (!stLine.empty() && stLine != "Disabled") {
             capDesc = "Status: " + stLine + "  •  " + capDesc;
@@ -1490,144 +1513,216 @@ private:
 
     void PaintSettings(Gdiplus::Graphics& g, HDC hdc, RECT area) {
         auto st = mgr_.GetSettings();
+        auto counts = mgr_.GetSaveCounts();
+        std::string auto_hk = mgr_.GetAutosaveHotkey();
         int w = area.right - area.left;
         int y = area.top;
 
-        // Card 1: Folders & Runner (Save Folder + Runner Folder + Game Folder for official ttdb_ui artwork)
-        RECT c1{area.left, y, area.right, y + 194};
+        // Card 1: Folders & Runner (158px)
+        RECT c1{area.left, y, area.right, y + 158};
         mission_art::FillRoundedRect(g, c1, 12.0f, C_CARD(), C_HAIRLINE());
-        int x = c1.left + 20, cw = w - 40, cy = c1.top + 14;
+        int x = c1.left + 20, cw = w - 40, cy = c1.top + 10;
 
-        DrawTextUtf8(hdc, "Folders & Game Runner", {x, cy, x + 280, cy + 22}, T_PRIMARY, f_head_);
+        DrawTextUtf8(hdc, "Folders & Game Runner", {x, cy, x + 280, cy + 20}, T_PRIMARY, f_head_);
         DrawTextUtf8(hdc, "Detected: " + mgr_.RunnerName() + (mgr_.IsViseInstalled() ? " (VISE Active)" : ""),
-                     {x + 280, cy, x + cw, cy + 22}, T_ACCENT, f_small_, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-        cy += 28;
+                     {x + 280, cy, x + cw, cy + 20}, T_ACCENT, f_small_, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        cy += 24;
 
         // Save Root row
-        DrawTextUtf8(hdc, "Save Folder", {x, cy, x + 110, cy + 26}, T_MUTED, f_small_);
+        DrawTextUtf8(hdc, "Save Folder", {x, cy, x + 110, cy + 24}, T_MUTED, f_small_);
         DrawTextUtf8(hdc, mgr_.SaveRoot().empty() ? "Not detected" : mgr_.SaveRoot().string(),
-                     {x + 112, cy, x + cw - 246, cy + 26}, T_PRIMARY, f_small_);
-        DrawPillBtn(g, hdc, {x + cw - 238, cy, x + cw - 158, cy + 26}, "cfg_pick_saves", "Change",
+                     {x + 112, cy, x + cw - 246, cy + 24}, T_PRIMARY, f_small_);
+        DrawPillBtn(g, hdc, {x + cw - 238, cy, x + cw - 158, cy + 24}, "cfg_pick_saves", "Change",
                     "Pick a custom GTA 6 saves folder.", C_CARD_SUB(), C_CARD_HOV(), T_PRIMARY, C_HAIRLINE(), 7.0f, f_small_);
-        DrawPillBtn(g, hdc, {x + cw - 152, cy, x + cw - 82, cy + 26}, "cfg_reset_saves", "Auto",
+        DrawPillBtn(g, hdc, {x + cw - 152, cy, x + cw - 82, cy + 24}, "cfg_reset_saves", "Auto",
                     "Reset save folder to auto-detect.", C_CARD_SUB(), C_CARD_HOV(), T_MUTED, C_HAIRLINE(), 7.0f, f_small_);
-        DrawPillBtn(g, hdc, {x + cw - 76, cy, x + cw, cy + 26}, "open_saves", "Open",
+        DrawPillBtn(g, hdc, {x + cw - 76, cy, x + cw, cy + 24}, "open_saves", "Open",
                     "Open live GTA 6 saves folder in Explorer.", C_CARD_SUB(), C_CARD_HOV(), T_SECONDARY, C_HAIRLINE(), 7.0f, f_small_);
-        cy += 34;
+        cy += 30;
 
         // Runner Dir row
-        DrawTextUtf8(hdc, "Runner Folder", {x, cy, x + 110, cy + 26}, T_MUTED, f_small_);
+        DrawTextUtf8(hdc, "Runner Folder", {x, cy, x + 110, cy + 24}, T_MUTED, f_small_);
         DrawTextUtf8(hdc, mgr_.RunnerDir().empty() ? "Auto-detected" : mgr_.RunnerDir().string(),
-                     {x + 112, cy, x + cw - 246, cy + 26}, T_PRIMARY, f_small_);
-        DrawPillBtn(g, hdc, {x + cw - 238, cy, x + cw - 158, cy + 26}, "cfg_pick_runner", "Change",
+                     {x + 112, cy, x + cw - 246, cy + 24}, T_PRIMARY, f_small_);
+        DrawPillBtn(g, hdc, {x + cw - 238, cy, x + cw - 158, cy + 24}, "cfg_pick_runner", "Change",
                     "Pick your VODKA / LarpMoreBetter / VISE folder.", C_CARD_SUB(), C_CARD_HOV(), T_PRIMARY, C_HAIRLINE(), 7.0f, f_small_);
-        DrawPillBtn(g, hdc, {x + cw - 152, cy, x + cw - 82, cy + 26}, "cfg_reset_runner", "Auto",
+        DrawPillBtn(g, hdc, {x + cw - 152, cy, x + cw - 82, cy + 24}, "cfg_reset_runner", "Auto",
                     "Reset runner folder to auto-detect.", C_CARD_SUB(), C_CARD_HOV(), T_MUTED, C_HAIRLINE(), 7.0f, f_small_);
-        DrawPillBtn(g, hdc, {x + cw - 76, cy, x + cw, cy + 26}, "cfg_open_ini", "INI",
+        DrawPillBtn(g, hdc, {x + cw - 76, cy, x + cw, cy + 24}, "cfg_open_ini", "INI",
                     "Open folder containing GTA6SaveManager.ini.", C_CARD_SUB(), C_CARD_HOV(), T_SECONDARY, C_HAIRLINE(), 7.0f, f_small_);
-        cy += 34;
+        cy += 30;
 
         // GTA 6 Game Dir row (for direct read-only official mission artwork from ttdb_ui.ttpf)
         fs::path ttdbP = mgr_.TtdbUiPath();
-        DrawTextUtf8(hdc, "GTA 6 Game Art", {x, cy, x + 110, cy + 26}, T_MUTED, f_small_);
+        DrawTextUtf8(hdc, "GTA 6 Game Art", {x, cy, x + 110, cy + 24}, T_MUTED, f_small_);
         DrawTextUtf8(hdc, ttdbP.empty() ? "Not found — click Change to point at your GTA 6 game folder" : ("✓ Official ttdb_ui.ttpf (" + ttdbP.parent_path().parent_path().parent_path().parent_path().string() + ")"),
-                     {x + 112, cy, x + cw - 246, cy + 26}, ttdbP.empty() ? T_AMBER : T_GREEN, f_small_);
-        DrawPillBtn(g, hdc, {x + cw - 238, cy, x + cw - 158, cy + 26}, "cfg_pick_game", "Change",
+                     {x + 112, cy, x + cw - 246, cy + 24}, ttdbP.empty() ? T_AMBER : T_GREEN, f_small_);
+        DrawPillBtn(g, hdc, {x + cw - 238, cy, x + cw - 158, cy + 24}, "cfg_pick_game", "Change",
                     "Pick your GTA 6 install folder (reads official mission artwork from data/ttdb/ui/ttdb_ui.ttpf).",
                     C_CARD_SUB(), C_CARD_HOV(), T_PRIMARY, C_HAIRLINE(), 7.0f, f_small_);
-        DrawPillBtn(g, hdc, {x + cw - 152, cy, x + cw - 82, cy + 26}, "cfg_reset_game", "Auto",
+        DrawPillBtn(g, hdc, {x + cw - 152, cy, x + cw - 82, cy + 24}, "cfg_reset_game", "Auto",
                     "Auto-detect GTA 6 install folder for official mission artwork.", C_CARD_SUB(), C_CARD_HOV(), T_MUTED, C_HAIRLINE(), 7.0f, f_small_);
-        DrawPillBtn(g, hdc, {x + cw - 76, cy, x + cw, cy + 26}, "open_art", "Cache",
+        DrawPillBtn(g, hdc, {x + cw - 76, cy, x + cw, cy + 24}, "open_art", "Cache",
                     "Open cached official & custom mission artwork folder.", C_CARD_SUB(), C_CARD_HOV(), T_ACCENT, C_HAIRLINE(), 7.0f, f_small_);
-        cy += 36;
+        cy += 32;
 
         DrawTextUtf8(hdc, "Official mission art is read directly from your local ttdb_ui.ttpf (zero game assets bundled) and cached in mission_art.",
-                     {x, cy, x + cw, cy + 20}, T_MUTED, f_small_);
+                     {x, cy, x + cw, cy + 18}, T_MUTED, f_small_);
 
-        // Card 2: Hotkeys
-        y = c1.bottom + 12;
-        RECT c2{area.left, y, area.right, y + 124};
+        // Card 2: Hotkeys & Toast Notifications (142px)
+        y = c1.bottom + 8;
+        RECT c2{area.left, y, area.right, y + 142};
         mission_art::FillRoundedRect(g, c2, 12.0f, C_CARD(), C_HAIRLINE());
-        int hy = c2.top + 14;
-        DrawTextUtf8(hdc, "Hotkeys", {x, hy, x + 220, hy + 22}, T_PRIMARY, f_head_);
+        int hy = c2.top + 10;
+        DrawTextUtf8(hdc, "Hotkeys & Notifications", {x, hy, x + 260, hy + 20}, T_PRIMARY, f_head_);
         DrawTextUtf8(hdc, "Tip: Switch from F2 if your runner uses F2 for cursor lock",
-                     {x + 220, hy, x + cw, hy + 22}, T_MUTED, f_small_, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-        hy += 30;
+                     {x + 260, hy, x + cw, hy + 20}, T_MUTED, f_small_, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        hy += 24;
 
-        DrawTextUtf8(hdc, "Open Menu", {x, hy, x + 110, hy + 28}, T_SECONDARY, f_small_);
+        DrawTextUtf8(hdc, "Open Menu", {x, hy, x + 110, hy + 26}, T_SECONDARY, f_small_);
         const char* toggle_opts[] = {"F2", "F4", "F5", "F6", "F7", "F11", "Insert", "Home", "End"};
         int tx = x + 114;
         for (const char* k : toggle_opts) {
             bool act = (savemgr::ToUpperAscii(st.toggle_hotkey) == savemgr::ToUpperAscii(k));
-            DrawPillBtn(g, hdc, {tx, hy, tx + 62, hy + 28}, std::string("hk_t_") + k, k,
+            DrawPillBtn(g, hdc, {tx, hy, tx + 62, hy + 26}, std::string("hk_t_") + k, k,
                         std::string("Set menu hotkey to ") + k,
                         act ? C_ACCENT_BG() : C_CARD_SUB(), act ? C_ACCENT_BG() : C_CARD_HOV(),
                         act ? T_ACCENT : T_SECONDARY,
                         act ? Gdiplus::Color(110, 56, 189, 248) : C_HAIRLINE(), 7.0f, f_small_);
             tx += 68;
         }
-        hy += 38;
+        hy += 34;
 
-        DrawTextUtf8(hdc, "Autosave", {x, hy, x + 110, hy + 28}, T_SECONDARY, f_small_);
-        const char* auto_opts[] = {"F8", "F6", "F7", "F11", "Pause", "ScrollLock"};
+        DrawTextUtf8(hdc, "Autosave", {x, hy, x + 110, hy + 26}, T_SECONDARY, f_small_);
+        const char* auto_opts[] = {"F8", "F6", "F7", "F11", "Pause", "ScrollLock", "Unbound"};
         int ax = x + 114;
         for (const char* k : auto_opts) {
-            bool act = (savemgr::ToUpperAscii(st.autosave_hotkey) == savemgr::ToUpperAscii(k));
-            int bw = (std::string(k).size() > 6) ? 84 : 62;
-            DrawPillBtn(g, hdc, {ax, hy, ax + bw, hy + 28}, std::string("hk_a_") + k, k,
-                        std::string("Set silent autosave toggle key to ") + k,
-                        act ? C_ACCENT_BG() : C_CARD_SUB(), act ? C_ACCENT_BG() : C_CARD_HOV(),
-                        act ? T_ACCENT : T_SECONDARY,
-                        act ? Gdiplus::Color(110, 56, 189, 248) : C_HAIRLINE(), 7.0f, f_small_);
+            bool is_unb = (std::string(k) == "Unbound");
+            bool act = is_unb ? savemgr::IsUnboundHotkey(auto_hk)
+                              : (savemgr::ToUpperAscii(auto_hk) == savemgr::ToUpperAscii(k));
+            int bw = (std::string(k).size() > 7) ? 84 : (is_unb ? 76 : 62);
+            std::string tip = is_unb ? "Disable the autosave toggle hotkey (use the menu toggle instead)."
+                                     : (std::string("Set silent autosave toggle key to ") + k);
+            DrawPillBtn(g, hdc, {ax, hy, ax + bw, hy + 26}, std::string("hk_a_") + k, k, tip,
+                        act ? (is_unb ? Gdiplus::Color(46, 245, 158, 11) : C_ACCENT_BG()) : C_CARD_SUB(),
+                        act ? (is_unb ? Gdiplus::Color(46, 245, 158, 11) : C_ACCENT_BG()) : C_CARD_HOV(),
+                        act ? (is_unb ? T_AMBER : T_ACCENT) : T_SECONDARY,
+                        act ? (is_unb ? Gdiplus::Color(145, 245, 158, 11) : Gdiplus::Color(110, 56, 189, 248)) : C_HAIRLINE(),
+                        7.0f, f_small_);
             ax += bw + 6;
         }
+        hy += 34;
 
-        // Card 3: Storage Retention, Maintenance & Artwork
-        y = c2.bottom + 12;
-        RECT c3{area.left, y, area.right, y + 190};
-        mission_art::FillRoundedRect(g, c3, 12.0f, C_CARD(), C_HAIRLINE());
-        int my = c3.top + 14;
-        uint64_t usage = savemgr::DirSizeBytes(mgr_.ArchivesDir()) + savemgr::DirSizeBytes(mgr_.ThumbnailsDir());
-        DrawTextUtf8(hdc, "Storage Limit, Maintenance & Artwork", {x, my, x + 320, my + 22}, T_PRIMARY, f_head_);
-        DrawTextUtf8(hdc, std::to_string(records_.size()) + " saves  •  " + savemgr::FormatBytes(usage) + " on disk",
-                     {x + 320, my, x + cw, my + 22}, T_MUTED, f_small_, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-        my += 30;
-
-        // Global Save Limit ("Max unlocked saves to keep")
-        DrawTextUtf8(hdc, "Max Unlocked Saves", {x, my, x + 136, my + 28}, T_SECONDARY, f_small_);
-        int max_opts[] = {25, 50, 100, 0};
-        int mx = x + 142;
-        for (int mc : max_opts) {
-            bool act = (st.max_total_saves == mc);
-            std::string lbl = (mc == 0) ? "Unlimited" : (std::to_string(mc) + " saves");
-            std::string tip = (mc == 0)
-                                  ? "Keep unlimited manual & backup saves (only autosaves rotate)."
-                                  : ("Keep at most " + std::to_string(mc) + " unlocked saves total; oldest saves & screenshots auto-delete (★ Favorites always safe).");
-            int bw = (mc == 0) ? 90 : 80;
-            DrawPillBtn(g, hdc, {mx, my, mx + bw, my + 28}, "mcap_" + std::to_string(mc), lbl, tip,
-                        act ? C_ACCENT_BG() : C_CARD_SUB(), act ? C_ACCENT_BG() : C_CARD_HOV(),
-                        act ? T_ACCENT : T_SECONDARY,
-                        act ? Gdiplus::Color(110, 56, 189, 248) : C_HAIRLINE(), 7.0f, f_small_);
-            mx += bw + 6;
+        // Toast Alerts row (Off / Errors / Warnings / Info)
+        DrawTextUtf8(hdc, "Toast Alerts", {x, hy, x + 110, hy + 26}, T_SECONDARY, f_small_);
+        struct ToastOpt {
+            savemgr::ToastLevel lvl;
+            const char* id;
+            const char* lbl;
+            int w;
+            const char* tip;
+            Gdiplus::Color act_bg;
+            Gdiplus::Color act_bdr;
+            COLORREF act_fg;
+        };
+        ToastOpt topts[] = {
+            {savemgr::ToastLevel::Off, "toast_off", "Off", 64,
+             "Hide all popup toast notifications.",
+             Gdiplus::Color(60, 100, 116, 139), Gdiplus::Color(150, 148, 163, 184), T_PRIMARY},
+            {savemgr::ToastLevel::Error, "toast_errors", "Errors", 72,
+             "Show popup toasts only for critical errors (failed saves/loads).",
+             Gdiplus::Color(48, 239, 68, 68), Gdiplus::Color(155, 239, 68, 68), T_RED},
+            {savemgr::ToastLevel::Warning, "toast_warnings", "Warnings", 84,
+             "Show popup toasts for warnings (skipped/fallback saves) and errors.",
+             Gdiplus::Color(48, 245, 158, 11), Gdiplus::Color(155, 245, 158, 11), T_AMBER},
+            {savemgr::ToastLevel::Info, "toast_info", "Info", 64,
+             "Show all popup toasts: save confirmations, warnings, and errors.",
+             Gdiplus::Color(44, 34, 197, 94), Gdiplus::Color(155, 34, 197, 94), T_GREEN},
+        };
+        int ntx = x + 114;
+        for (const auto& t : topts) {
+            bool act = (st.toast_level == t.lvl);
+            DrawPillBtn(g, hdc, {ntx, hy, ntx + t.w, hy + 26}, t.id, t.lbl, t.tip,
+                        act ? t.act_bg : C_CARD_SUB(), act ? t.act_bg : C_CARD_HOV(),
+                        act ? t.act_fg : T_SECONDARY,
+                        act ? t.act_bdr : C_HAIRLINE(), 7.0f, f_small_);
+            ntx += t.w + 6;
         }
-        DrawTextUtf8(hdc, "★ Favorites are always protected", {mx + 10, my, x + cw, my + 28}, T_MUTED, f_small_);
+        const char* toast_desc = "All alerts shown (saves, warnings, and errors)";
+        if (st.toast_level == savemgr::ToastLevel::Off) toast_desc = "All popup toast alerts disabled";
+        else if (st.toast_level == savemgr::ToastLevel::Error) toast_desc = "Only critical error alerts shown";
+        else if (st.toast_level == savemgr::ToastLevel::Warning) toast_desc = "Warnings (skips/fallbacks) and errors shown";
+        DrawTextUtf8(hdc, toast_desc, {ntx + 10, hy, x + cw, hy + 26}, T_MUTED, f_small_);
 
-        my += 42;
+        // Card 3: Granular Storage Limits, Maintenance & Artwork (244px)
+        y = c2.bottom + 8;
+        RECT c3{area.left, y, area.right, y + 244};
+        mission_art::FillRoundedRect(g, c3, 12.0f, C_CARD(), C_HAIRLINE());
+        int my = c3.top + 10;
+        uint64_t usage = savemgr::DirSizeBytes(mgr_.ArchivesDir()) + savemgr::DirSizeBytes(mgr_.ThumbnailsDir());
+        DrawTextUtf8(hdc, "Storage Limits, Maintenance & Artwork", {x, my, x + 360, my + 20}, T_PRIMARY, f_head_);
+        DrawTextUtf8(hdc, std::to_string(counts.total_active) + " saves (" +
+                          std::to_string(counts.protected_cnt) + " ★ protected)  •  " +
+                          savemgr::FormatBytes(usage) + " on disk",
+                     {x + 360, my, x + cw, my + 20}, T_MUTED, f_small_, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        my += 26;
 
-        DrawPillBtn(g, hdc, {x, my, x + 156, my + 34}, "hlth_verify", "Verify All Saves",
+        auto draw_limit_row = [&](const char* label, const char* id_prefix, const char* kind_name,
+                                  int current_cap, int current_cnt, const int* opts, int n_opts,
+                                  const char* extra_note) {
+            DrawTextUtf8(hdc, label, {x, my, x + 132, my + 26}, T_SECONDARY, f_small_);
+            int mx = x + 136;
+            for (int i = 0; i < n_opts; ++i) {
+                int mc = opts[i];
+                bool act = (current_cap == mc);
+                std::string lbl = (mc == 0) ? "Unlimited" : std::to_string(mc);
+                std::string tip = (mc == 0)
+                                      ? (std::string("No limit on unlocked ") + kind_name + ".")
+                                      : ("Keep at most " + std::to_string(mc) + " unlocked " + kind_name +
+                                         "; oldest & screenshots auto-delete (★ Favorites always safe).");
+                int bw = (mc == 0) ? 78 : 58;
+                DrawPillBtn(g, hdc, {mx, my, mx + bw, my + 26}, std::string(id_prefix) + std::to_string(mc), lbl, tip,
+                            act ? C_ACCENT_BG() : C_CARD_SUB(), act ? C_ACCENT_BG() : C_CARD_HOV(),
+                            act ? T_ACCENT : T_SECONDARY,
+                            act ? Gdiplus::Color(110, 56, 189, 248) : C_HAIRLINE(), 7.0f, f_small_);
+                mx += bw + 5;
+            }
+            std::string status_txt = std::to_string(current_cnt) + " / " +
+                                     (current_cap == 0 ? "Unlimited" : std::to_string(current_cap)) +
+                                     " unlocked" + (extra_note ? extra_note : "");
+            DrawTextUtf8(hdc, status_txt, {mx + 10, my, x + cw, my + 26}, T_MUTED, f_small_);
+            my += 32;
+        };
+
+        const int auto_lim_opts[]   = {5, 10, 15, 25, 50, 0};
+        const int manual_lim_opts[] = {5, 10, 25, 50, 100, 0};
+        const int total_lim_opts[]  = {10, 25, 50, 100, 200, 0};
+
+        draw_limit_row("GTA 6 Autosaves", "gcap_", "GTA 6 built-in autosaves",
+                       st.gta_autosave_cap, counts.gta_auto, auto_lim_opts, 6, "");
+        draw_limit_row("Mod Autosaves", "macap_", "Mod silent autosaves",
+                       st.mod_autosave_cap, counts.mod_auto, auto_lim_opts, 6, "");
+        draw_limit_row("Manual Saves", "mancap_", "manual saves (excludes Pre-Swap)",
+                       st.manual_save_cap, counts.manual, manual_lim_opts, 6, "  •  Pre-Swap kept for Undo");
+        draw_limit_row("Combined Total", "tcap_", "combined saves across all types",
+                       st.max_total_saves, counts.total_unlocked, total_lim_opts, 6, "  •  ★ Favorites always safe");
+
+        my += 6;
+
+        DrawPillBtn(g, hdc, {x, my, x + 156, my + 32}, "hlth_verify", "Verify All Saves",
                     "Re-verify SHA-256 checksums across all archived saves.", C_CARD_SUB(), C_CARD_HOV(), T_PRIMARY, C_HAIRLINE(), 8.0f, f_small_);
-        DrawPillBtn(g, hdc, {x + 164, my, x + 314, my + 34}, "hlth_dedup", "Clean Duplicates",
+        DrawPillBtn(g, hdc, {x + 164, my, x + 314, my + 32}, "hlth_dedup", "Clean Duplicates",
                     "Move identical unlocked duplicates to Deleted Saves (never touches Favorites).", C_CARD_SUB(), C_CARD_HOV(), T_AMBER, C_HAIRLINE(), 8.0f, f_small_);
-        DrawPillBtn(g, hdc, {x + 322, my, x + 468, my + 34}, "hlth_reparse", "Refresh Save Info",
+        DrawPillBtn(g, hdc, {x + 322, my, x + 468, my + 32}, "hlth_reparse", "Refresh Save Info",
                     "Re-read mission, money, location, and vehicle info across all saves.", C_CARD_SUB(), C_CARD_HOV(), T_SECONDARY, C_HAIRLINE(), 8.0f, f_small_);
-        DrawPillBtn(g, hdc, {x + 476, my, x + 618, my + 34}, "open_arch", "Open Archives",
+        DrawPillBtn(g, hdc, {x + 476, my, x + 618, my + 32}, "open_arch", "Open Archives",
                     "Open your archived saves folder in Windows Explorer.", C_CARD_SUB(), C_CARD_HOV(), T_SECONDARY, C_HAIRLINE(), 8.0f, f_small_);
-        DrawPillBtn(g, hdc, {x + 626, my, x + 780, my + 34}, "open_art", "Mission Art Folder",
+        DrawPillBtn(g, hdc, {x + 626, my, x + 780, my + 32}, "open_art", "Mission Art Folder",
                     "Open mission_art folder to view captured mission images or drop custom JPG/PNG art.", C_CARD_SUB(), C_CARD_HOV(), T_ACCENT, C_HAIRLINE(), 8.0f, f_small_);
 
-        my += 48;
-        DrawTextUtf8(hdc, "GTA 6 Enhanced Save Manager v4.1.1  •  Native C++20 Single-File .ASI  •  MIT Open Source  •  github.com/Observe-1/gta6-auto-n-save-manager",
-                     {x, my, x + cw, my + 22}, T_MUTED, f_small_);
+        my += 42;
+        DrawTextUtf8(hdc, "GTA 6 Enhanced Save Manager v4.2.0  •  Native C++20 Single-File .ASI  •  MIT Open Source  •  github.com/Observe-1/gta6-auto-n-save-manager",
+                     {x, my, x + cw, my + 20}, T_MUTED, f_small_);
     }
 
     void HandleClick(const std::string& id) {
@@ -1717,7 +1812,13 @@ private:
         } else if (id.rfind("hk_a_", 0) == 0) {
             std::string k = id.substr(5);
             mgr_.SetHotkeys("", k);
-            status_banner_ = "Silent Autosave hotkey set to " + k + ".";
+            status_banner_ = savemgr::IsUnboundHotkey(k)
+                                 ? "Autosave hotkey unbound."
+                                 : ("Silent Autosave hotkey set to " + k + ".");
+        } else if (id.rfind("toast_", 0) == 0) {
+            savemgr::ToastLevel lvl = savemgr::ParseToastLevel(id.substr(6), savemgr::ToastLevel::Info);
+            mgr_.SetToastLevel(lvl);
+            status_banner_ = "Toast notifications set to " + savemgr::ToastLevelLabel(lvl) + ".";
         } else if (id.rfind("flt_", 0) == 0) {
             filter_ = id.substr(4);
             scroll_offset_ = 0;
@@ -1754,21 +1855,39 @@ private:
             int mins = std::atoi(id.c_str() + 4);
             mgr_.SetAutosaveInterval(mins);
             status_banner_ = "Autosave interval set to " + std::to_string(mins) + " min.";
-        } else if (id.rfind("acap_", 0) == 0) {
+        } else if (id.rfind("gcap_", 0) == 0) {
             int cap = std::atoi(id.c_str() + 5);
-            int pruned = mgr_.SetAutosavePoolCap(cap);
+            int pruned = mgr_.SetGtaAutosaveCap(cap);
             status_banner_ = (cap == 0)
-                                 ? "Autosave limit set to Keep All."
-                                 : ("Keeping last " + std::to_string(cap) + " autosaves" +
-                                    (pruned > 0 ? (" (" + std::to_string(pruned) + " old autosave(s) & screenshots removed).") : "."));
+                                 ? "GTA 6 Autosave limit set to Unlimited."
+                                 : ("Keeping last " + std::to_string(cap) + " GTA 6 autosaves" +
+                                    (pruned > 0 ? (" (" + std::to_string(pruned) + " old save(s) & screenshots removed).") : "."));
             img_cache_.Clear();
             RefreshData();
-        } else if (id.rfind("mcap_", 0) == 0) {
+        } else if (id.rfind("macap_", 0) == 0) {
+            int cap = std::atoi(id.c_str() + 6);
+            int pruned = mgr_.SetModAutosaveCap(cap);
+            status_banner_ = (cap == 0)
+                                 ? "Mod Autosave limit set to Unlimited."
+                                 : ("Keeping last " + std::to_string(cap) + " Mod autosaves" +
+                                    (pruned > 0 ? (" (" + std::to_string(pruned) + " old save(s) & screenshots removed).") : "."));
+            img_cache_.Clear();
+            RefreshData();
+        } else if (id.rfind("mancap_", 0) == 0) {
+            int cap = std::atoi(id.c_str() + 7);
+            int pruned = mgr_.SetManualSaveCap(cap);
+            status_banner_ = (cap == 0)
+                                 ? "Manual save limit set to Unlimited."
+                                 : ("Keeping last " + std::to_string(cap) + " manual saves" +
+                                    (pruned > 0 ? (" (" + std::to_string(pruned) + " old save(s) & screenshots removed).") : "."));
+            img_cache_.Clear();
+            RefreshData();
+        } else if (id.rfind("tcap_", 0) == 0) {
             int cap = std::atoi(id.c_str() + 5);
             int pruned = mgr_.SetMaxTotalSaves(cap);
             status_banner_ = (cap == 0)
-                                 ? "Global save limit set to Unlimited."
-                                 : ("Keeping max " + std::to_string(cap) + " unlocked saves" +
+                                 ? "Combined save limit set to Unlimited."
+                                 : ("Keeping max " + std::to_string(cap) + " unlocked saves combined" +
                                     (pruned > 0 ? (" (" + std::to_string(pruned) + " old save(s) & screenshots removed).") : "."));
             img_cache_.Clear();
             RefreshData();
@@ -1779,12 +1898,12 @@ private:
             RefreshData();
         } else if (id == "load_sel" && !selected_id_.empty()) {
             std::string msg;
-            mgr_.LoadIntoGame(selected_id_, msg);
+            if (!mgr_.LoadIntoGame(selected_id_, msg)) ShowToast(msg, savemgr::ToastLevel::Error);
             status_banner_ = msg;
             RefreshData();
         } else if (id == "undo_load") {
             std::string msg;
-            mgr_.UndoLastLoad(msg);
+            if (!mgr_.UndoLastLoad(msg)) ShowToast(msg, savemgr::ToastLevel::Error);
             status_banner_ = msg;
             RefreshData();
         } else if (id == "fav_sel" && !selected_id_.empty()) {
@@ -1927,8 +2046,17 @@ private:
             {
                 Gdiplus::Graphics g(dc);
                 g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-                mission_art::FillRoundedRect(g, rc, 10.0f, C_HEADER(), C_HAIRLINE());
-                Gdiplus::SolidBrush dot(C_GREEN());
+                Gdiplus::Color dot_col = C_GREEN();
+                Gdiplus::Color border_col = C_HAIRLINE();
+                if (self->toast_level_ == savemgr::ToastLevel::Error) {
+                    dot_col = C_RED();
+                    border_col = Gdiplus::Color(150, 239, 68, 68);
+                } else if (self->toast_level_ == savemgr::ToastLevel::Warning) {
+                    dot_col = C_AMBER();
+                    border_col = Gdiplus::Color(150, 245, 158, 11);
+                }
+                mission_art::FillRoundedRect(g, rc, 10.0f, C_HEADER(), border_col);
+                Gdiplus::SolidBrush dot(dot_col);
                 g.FillEllipse(&dot, 14.0f, 17.0f, 10.0f, 10.0f);
             }
             self->DrawTextUtf8(dc, self->toast_text_, {32, 4, rc.right - 14, rc.bottom - 4},

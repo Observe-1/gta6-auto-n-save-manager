@@ -1,13 +1,13 @@
 # Builds the ultra-clean native C++20 single-file ASI release inside dist/:
 #   - dist/GTA6SaveManager.asi                  (~1.1 MB native C++20 x64 DLL, 0-byte overlay)
 #   - dist/README.txt                           (2-step install guide)
-#   - dist/GTA6-Enhanced-Save-Manager-v4.1.1.zip (ONLY GTA6SaveManager.asi + README.txt)
+#   - dist/GTA6-Enhanced-Save-Manager-v4.2.0.zip (ONLY GTA6SaveManager.asi + README.txt)
 #   - dist/SHA256SUMS.txt                       (SHA-256 checksums for both files)
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $Root
 
-$Ver = "4.1.1"
+$Ver = "4.2.0"
 $DistDir = Join-Path $Root "dist"
 $StageDir = Join-Path $DistDir "_stage_asi"
 $AsiPath = Join-Path $DistDir "GTA6SaveManager.asi"

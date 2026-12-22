@@ -27,7 +27,7 @@ namespace fs = std::filesystem;
 
 namespace savemgr {
 
-inline const char* kAppVersion = "4.1.1";
+inline const char* kAppVersion = "4.2.0";
 
 inline std::string Trim(std::string s) {
     auto is_ws = [](unsigned char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
@@ -52,9 +52,15 @@ inline std::string StripQuotes(std::string s) {
     return s;
 }
 
+inline bool IsUnboundHotkey(const std::string& raw) {
+    std::string k = ToUpperAscii(Trim(raw));
+    return k == "UNBOUND" || k == "NONE" || k == "OFF" || k == "DISABLED";
+}
+
 inline int ParseVirtualKey(const std::string& raw, int fallback_vk) {
     std::string k = ToUpperAscii(Trim(raw));
     if (k.empty()) return fallback_vk;
+    if (IsUnboundHotkey(k)) return 0;
     if (k == "INSERT" || k == "INS") return VK_INSERT;
     if (k == "HOME") return VK_HOME;
     if (k == "END") return VK_END;
@@ -207,6 +213,7 @@ inline SaveOrigin ClassifySaveOrigin(const SaveRecord& r) {
     if (r.category == "Mod Autosave") return SaveOrigin::ModAutosave;
     if (r.category == "GTA Autosave") return SaveOrigin::GtaAutosave;
     if (r.category == "Mission Backup") return SaveOrigin::PreSwap;
+    if (r.category == "Manual") return SaveOrigin::Manual;
     if (r.category == "Autosave") {
         // Backwards-compatible classification for archives created before v4.0 origin split
         for (const auto& t : r.tags) {
@@ -245,12 +252,81 @@ struct LiveSlotSummary {
     bool is_archived = false;
 };
 
+enum class ToastLevel {
+    Off = 0,     // No toast notifications
+    Error = 1,   // Errors only
+    Warning = 2, // Warnings & Errors
+    Info = 3,    // Info, Warnings & Errors (all)
+};
+
+struct ToastMessage {
+    std::string text;
+    ToastLevel level = ToastLevel::Info;
+};
+
+inline ToastLevel ParseToastLevel(const std::string& raw, ToastLevel fallback = ToastLevel::Info) {
+    std::string k = ToUpperAscii(Trim(raw));
+    if (k.empty()) return fallback;
+    if (k == "OFF" || k == "NONE" || k == "DISABLED" || k == "0") return ToastLevel::Off;
+    if (k == "ERROR" || k == "ERRORS" || k == "1") return ToastLevel::Error;
+    if (k == "WARN" || k == "WARNING" || k == "WARNINGS" || k == "2") return ToastLevel::Warning;
+    if (k == "INFO" || k == "ALL" || k == "ON" || k == "3") return ToastLevel::Info;
+    return fallback;
+}
+
+inline std::string ToastLevelToString(ToastLevel lvl) {
+    switch (lvl) {
+        case ToastLevel::Off:     return "off";
+        case ToastLevel::Error:   return "errors";
+        case ToastLevel::Warning: return "warnings";
+        default:                  return "info";
+    }
+}
+
+inline std::string ToastLevelLabel(ToastLevel lvl) {
+    switch (lvl) {
+        case ToastLevel::Off:     return "Off";
+        case ToastLevel::Error:   return "Errors";
+        case ToastLevel::Warning: return "Warnings";
+        default:                  return "Info";
+    }
+}
+
+inline bool ShouldShowToast(ToastLevel msg_level, ToastLevel setting_level) {
+    if (setting_level == ToastLevel::Off || msg_level == ToastLevel::Off) return false;
+    return static_cast<int>(msg_level) <= static_cast<int>(setting_level);
+}
+
+inline bool ParseNonNegInt(const std::string& raw, int& out) {
+    std::string s = Trim(raw);
+    if (s.empty()) return false;
+    char* endp = nullptr;
+    long v = std::strtol(s.c_str(), &endp, 10);
+    if (endp == s.c_str() || *endp != '\0' || v < 0) return false;
+    out = (int)std::min<long>(v, 10000);
+    return true;
+}
+
+struct OriginCounts {
+    int gta_auto = 0;        // Unlocked GTA 6 built-in autosaves
+    int mod_auto = 0;        // Unlocked Mod silent autosaves
+    int manual = 0;          // Unlocked Manual saves
+    int pre_swap = 0;        // Unlocked Pre-Swap backups
+    int protected_cnt = 0;   // Favorited or locked active saves (never auto-evicted)
+    int total_unlocked = 0;  // gta_auto + mod_auto + manual + pre_swap
+    int total_active = 0;    // total_unlocked + protected_cnt
+};
+
 struct AppSettings {
     bool autosave_enabled = false;
     int autosave_interval_min = 5;
-    int rotating_pool_cap = 15;       // 0 = keep all autosaves; >0 = auto-delete oldest unlocked autosaves
-    int max_total_saves = 0;          // 0 = unlimited; >0 = auto-delete oldest unlocked saves beyond cap
-    bool show_toast_notifications = true;
+    int gta_autosave_cap = 15;        // 0 = unlimited; >0 = max unlocked GTA 6 built-in autosaves
+    int mod_autosave_cap = 15;        // 0 = unlimited; >0 = max unlocked Mod silent autosaves
+    int manual_save_cap = 0;          // 0 = unlimited; >0 = max unlocked Manual saves (excludes Pre-Swap)
+    int rotating_pool_cap = 15;       // Legacy field kept for pre-v4.2 migration/compatibility
+    int max_total_saves = 0;          // 0 = unlimited; >0 = max unlocked saves combined across all types
+    ToastLevel toast_level = ToastLevel::Info;
+    bool show_toast_notifications = true;  // Legacy bool kept synced (toast_level != Off)
     bool auto_tag_milestones = true;
     std::string custom_save_root;
     std::string custom_runner_dir;
@@ -271,6 +347,18 @@ struct IniOverrides {
     std::string data_dir;
     std::string toggle_hotkey;
     std::string autosave_hotkey;
+    bool has_toast_level = false;
+    ToastLevel toast_level = ToastLevel::Info;
+    bool has_gta_autosave_cap = false;
+    int gta_autosave_cap = 15;
+    bool has_mod_autosave_cap = false;
+    int mod_autosave_cap = 15;
+    bool has_manual_save_cap = false;
+    int manual_save_cap = 0;
+    bool has_legacy_autosave_cap = false;
+    int legacy_autosave_cap = 15;
+    bool has_max_total_saves = false;
+    int max_total_saves = 0;
     std::string loaded_from;
 };
 
@@ -408,10 +496,14 @@ public:
     }
     std::string GetAutosaveHotkey() const {
         std::lock_guard<std::mutex> lk(mtx_);
-        return settings_.autosave_hotkey.empty() ? "F8" : settings_.autosave_hotkey;
+        if (settings_.autosave_hotkey.empty()) return "F8";
+        return IsUnboundHotkey(settings_.autosave_hotkey) ? "Unbound" : settings_.autosave_hotkey;
     }
     int GetToggleHotkeyVk() const { return ParseVirtualKey(GetToggleHotkey(), VK_F2); }
-    int GetAutosaveHotkeyVk() const { return ParseVirtualKey(GetAutosaveHotkey(), VK_F8); }
+    int GetAutosaveHotkeyVk() const {
+        std::string hk = GetAutosaveHotkey();
+        return IsUnboundHotkey(hk) ? 0 : ParseVirtualKey(hk, VK_F8);
+    }
     bool IsViseInstalled() const {
         std::lock_guard<std::mutex> lk(mtx_);
         return vise_installed_;
@@ -446,8 +538,12 @@ public:
     void SetHotkeys(const std::string& toggle_key, const std::string& autosave_key) {
         {
             std::lock_guard<std::mutex> lk(mtx_);
-            if (!toggle_key.empty()) settings_.toggle_hotkey = Trim(toggle_key);
-            if (!autosave_key.empty()) settings_.autosave_hotkey = Trim(autosave_key);
+            if (!toggle_key.empty() && !IsUnboundHotkey(toggle_key)) {
+                settings_.toggle_hotkey = Trim(toggle_key);
+            }
+            if (!autosave_key.empty()) {
+                settings_.autosave_hotkey = IsUnboundHotkey(autosave_key) ? "Unbound" : Trim(autosave_key);
+            }
             SaveLibraryLocked();
         }
         WriteIniConfig();
@@ -477,9 +573,13 @@ public:
           << "data_dir = " << ini_.data_dir << "\n\n"
           << "[hotkeys]\n"
           << "toggle = " << (s.toggle_hotkey.empty() ? "F2" : s.toggle_hotkey) << "\n"
-          << "autosave = " << (s.autosave_hotkey.empty() ? "F8" : s.autosave_hotkey) << "\n\n"
+          << "autosave = " << (s.autosave_hotkey.empty() ? "F8" : (IsUnboundHotkey(s.autosave_hotkey) ? "Unbound" : s.autosave_hotkey)) << "\n\n"
+          << "[notifications]\n"
+          << "toast_level = " << ToastLevelToString(s.toast_level) << "\n\n"
           << "[retention]\n"
-          << "autosave_cap = " << s.rotating_pool_cap << "\n"
+          << "gta_autosave_cap = " << s.gta_autosave_cap << "\n"
+          << "mod_autosave_cap = " << s.mod_autosave_cap << "\n"
+          << "manual_save_cap = " << s.manual_save_cap << "\n"
           << "max_total_saves = " << s.max_total_saves << "\n";
         return true;
     }
@@ -520,13 +620,78 @@ public:
         WriteViseConfig(0, "none");
     }
 
+    ToastLevel GetToastLevel() const {
+        std::lock_guard<std::mutex> lk(mtx_);
+        return settings_.toast_level;
+    }
+
+    void SetToastLevel(ToastLevel level) {
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            settings_.toast_level = level;
+            settings_.show_toast_notifications = (level != ToastLevel::Off);
+            if (!pending_toast_.empty() && !ShouldShowToast(pending_toast_level_, level)) {
+                pending_toast_.clear();
+                pending_toast_level_ = ToastLevel::Off;
+            }
+            SaveLibraryLocked();
+        }
+        WriteIniConfig();
+        Log("Updated toast_level=" + ToastLevelToString(level));
+    }
+
+    int SetGtaAutosaveCap(int cap) {
+        cap = (cap <= 0) ? 0 : std::clamp(cap, 1, 500);
+        int pruned = 0;
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            settings_.gta_autosave_cap = cap;
+            SyncLegacyAutosaveCapLocked();
+            pruned = EvictOriginCapLocked(SaveOrigin::GtaAutosave, cap);
+            SaveLibraryLocked();
+        }
+        WriteIniConfig();
+        return pruned;
+    }
+
+    int SetModAutosaveCap(int cap) {
+        cap = (cap <= 0) ? 0 : std::clamp(cap, 1, 500);
+        int pruned = 0;
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            settings_.mod_autosave_cap = cap;
+            SyncLegacyAutosaveCapLocked();
+            pruned = EvictOriginCapLocked(SaveOrigin::ModAutosave, cap);
+            SaveLibraryLocked();
+        }
+        WriteIniConfig();
+        return pruned;
+    }
+
+    int SetManualSaveCap(int cap) {
+        cap = (cap <= 0) ? 0 : std::clamp(cap, 1, 1000);
+        int pruned = 0;
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            settings_.manual_save_cap = cap;
+            pruned = EvictOriginCapLocked(SaveOrigin::Manual, cap);
+            SaveLibraryLocked();
+        }
+        WriteIniConfig();
+        return pruned;
+    }
+
+    // Legacy convenience helper: applies the same cap to both GTA 6 and Mod autosaves.
     int SetAutosavePoolCap(int cap) {
         cap = (cap <= 0) ? 0 : std::clamp(cap, 1, 500);
         int pruned = 0;
         {
             std::lock_guard<std::mutex> lk(mtx_);
+            settings_.gta_autosave_cap = cap;
+            settings_.mod_autosave_cap = cap;
             settings_.rotating_pool_cap = cap;
-            pruned = EvictRotatingAutosavesLocked();
+            pruned += EvictOriginCapLocked(SaveOrigin::GtaAutosave, cap);
+            pruned += EvictOriginCapLocked(SaveOrigin::ModAutosave, cap);
             SaveLibraryLocked();
         }
         WriteIniConfig();
@@ -534,7 +699,7 @@ public:
     }
 
     int SetMaxTotalSaves(int cap) {
-        cap = (cap <= 0) ? 0 : std::clamp(cap, 1, 1000);
+        cap = (cap <= 0) ? 0 : std::clamp(cap, 1, 2000);
         int pruned = 0;
         {
             std::lock_guard<std::mutex> lk(mtx_);
@@ -544,6 +709,27 @@ public:
         }
         WriteIniConfig();
         return pruned;
+    }
+
+    OriginCounts GetSaveCounts() const {
+        std::lock_guard<std::mutex> lk(mtx_);
+        OriginCounts c;
+        for (const auto& r : records_) {
+            if (r.is_deleted) continue;
+            ++c.total_active;
+            if (r.is_favorite || r.is_locked) {
+                ++c.protected_cnt;
+                continue;
+            }
+            ++c.total_unlocked;
+            switch (ClassifySaveOrigin(r)) {
+                case SaveOrigin::GtaAutosave: ++c.gta_auto; break;
+                case SaveOrigin::ModAutosave: ++c.mod_auto; break;
+                case SaveOrigin::Manual:      ++c.manual; break;
+                case SaveOrigin::PreSwap:     ++c.pre_swap; break;
+            }
+        }
+        return c;
     }
 
     int EmptyRestoreBin() {
@@ -585,11 +771,19 @@ public:
         return autosave_status_;
     }
 
-    std::string GetLastToast() {
+    bool GetLastToast(ToastMessage& out) {
         std::lock_guard<std::mutex> lk(mtx_);
-        std::string t = pending_toast_;
+        if (pending_toast_.empty()) return false;
+        out.text = pending_toast_;
+        out.level = pending_toast_level_;
         pending_toast_.clear();
-        return t;
+        pending_toast_level_ = ToastLevel::Off;
+        return ShouldShowToast(out.level, settings_.toast_level);
+    }
+
+    std::string GetLastToast() {
+        ToastMessage msg;
+        return GetLastToast(msg) ? msg.text : "";
     }
 
     std::vector<LiveSlotSummary> InspectLiveSlots() const {
@@ -1075,9 +1269,9 @@ public:
                 autosave_status_ = (manual_snapshot ? "Requesting fresh save (" : "Requesting silent autosave (") +
                                    NowIsoUtc().substr(11) + ")...";
                 if (manual_snapshot) {
-                    pending_toast_ = "Requesting fresh save from GTA 6...";
+                    QueueToastLocked("Requesting fresh save from GTA 6...", ToastLevel::Info);
                 } else if (user_initiated) {
-                    pending_toast_ = "Requesting silent autosave from GTA 6...";
+                    QueueToastLocked("Requesting silent autosave from GTA 6...", ToastLevel::Info);
                 }
                 SaveLibraryLocked();
             }
@@ -1094,10 +1288,11 @@ public:
             ResetAutosaveDeadlineLocked();
             autosave_status_ = n > 0 ? ("Saved silently at " + NowIsoUtc().substr(11))
                                      : ("No new save data at " + NowIsoUtc().substr(11));
-            if (n > 0 && settings_.show_toast_notifications) {
-                pending_toast_ = manual_snapshot
+            if (n > 0) {
+                QueueToastLocked(manual_snapshot
                                      ? "Manual Snapshot archived & SHA-256 verified"
-                                     : "Silent Background Autosave archived & SHA-256 verified";
+                                     : "Silent Background Autosave archived & SHA-256 verified",
+                                 ToastLevel::Info);
             }
         }
     }
@@ -1130,14 +1325,13 @@ public:
                     int added = SyncLiveSaves(false);
                     if (added > 0) {
                         std::lock_guard<std::mutex> lk(mtx_);
-                        if (settings_.show_toast_notifications) {
-                            if (last_archived_category_ == "Mod Autosave") {
-                                pending_toast_ = "Mod Autosave saved & SHA-256 verified!";
-                            } else if (last_archived_category_ == "Manual") {
-                                pending_toast_ = "Manual save archived & SHA-256 verified!";
-                            } else {
-                                pending_toast_ = "Archived " + std::to_string(added) + " new GTA 6 save(s) [SHA-256 OK]";
-                            }
+                        if (last_archived_category_ == "Mod Autosave") {
+                            QueueToastLocked("Mod Autosave saved & SHA-256 verified!", ToastLevel::Info);
+                        } else if (last_archived_category_ == "Manual") {
+                            QueueToastLocked("Manual save archived & SHA-256 verified!", ToastLevel::Info);
+                        } else {
+                            QueueToastLocked("Archived " + std::to_string(added) + " new GTA 6 save(s) [SHA-256 OK]",
+                                             ToastLevel::Info);
                         }
                     }
                 }
@@ -1155,7 +1349,8 @@ public:
                         } else if (pending_vise_watch_user_) {
                             timed_out_user_auto = true;
                             autosave_status_ = "GTA 6 skipped save (cooldown/paused) at " + NowIsoUtc().substr(11);
-                            pending_toast_ = "GTA 6 skipped autosave (paused, mission, or ~2m cooldown)";
+                            QueueToastLocked("GTA 6 skipped autosave (paused, mission, or ~2m cooldown)",
+                                             ToastLevel::Warning);
                         } else {
                             autosave_status_ = "GTA 6 busy/cooldown (" + NowIsoUtc().substr(11) + ")";
                         }
@@ -1167,10 +1362,12 @@ public:
                     std::lock_guard<std::mutex> lk(mtx_);
                     if (snap > 0) {
                         autosave_status_ = "Snapshot archived from live save (" + NowIsoUtc().substr(11) + ")";
-                        pending_toast_ = "Snapshot archived from live save (GTA 6 busy/cooldown)";
+                        QueueToastLocked("Snapshot archived from live save (GTA 6 busy/cooldown)",
+                                         ToastLevel::Warning);
                     } else {
                         autosave_status_ = "No live save found (" + NowIsoUtc().substr(11) + ")";
-                        pending_toast_ = "GTA 6 didn't write a new save & no live save found";
+                        QueueToastLocked("GTA 6 didn't write a new save & no live save found",
+                                         ToastLevel::Error);
                     }
                     Log("VISE Save Now timed out waiting for disk flush -> live snapshot fallback (archived=" +
                         std::to_string(snap) + ")");
@@ -1253,8 +1450,27 @@ private:
     std::atomic<uint64_t> library_revision_{1};
     std::string autosave_status_ = "Disabled";
     std::string pending_toast_;
+    ToastLevel pending_toast_level_ = ToastLevel::Off;
     std::atomic<bool> running_{false};
     std::thread bg_thread_;
+
+    void QueueToastLocked(const std::string& text, ToastLevel level) {
+        if (!ShouldShowToast(level, settings_.toast_level)) return;
+        if (!pending_toast_.empty() &&
+            static_cast<int>(level) > static_cast<int>(pending_toast_level_)) {
+            return;  // Preserve unread higher-severity Error/Warning over Info
+        }
+        pending_toast_ = text;
+        pending_toast_level_ = level;
+    }
+
+    void SyncLegacyAutosaveCapLocked() {
+        if (settings_.gta_autosave_cap == 0 || settings_.mod_autosave_cap == 0) {
+            settings_.rotating_pool_cap = 0;
+        } else {
+            settings_.rotating_pool_cap = std::max(settings_.gta_autosave_cap, settings_.mod_autosave_cap);
+        }
+    }
 
     void ResetAutosaveDeadlineLocked() {
         if (settings_.autosave_enabled) {
@@ -1403,6 +1619,30 @@ private:
             } else if (section == "HOTKEYS") {
                 if (key == "TOGGLE" && !val.empty()) ini_.toggle_hotkey = val;
                 else if (key == "AUTOSAVE" && !val.empty()) ini_.autosave_hotkey = val;
+            } else if (section == "NOTIFICATIONS") {
+                if ((key == "TOAST_LEVEL" || key == "TOASTS" || key == "LEVEL") && !val.empty()) {
+                    ini_.has_toast_level = true;
+                    ini_.toast_level = ParseToastLevel(val, ToastLevel::Info);
+                }
+            } else if (section == "RETENTION") {
+                int parsed = 0;
+                if ((key == "GTA_AUTOSAVE_CAP" || key == "GTA_AUTOSAVES") && ParseNonNegInt(val, parsed)) {
+                    ini_.has_gta_autosave_cap = true;
+                    ini_.gta_autosave_cap = parsed;
+                } else if ((key == "MOD_AUTOSAVE_CAP" || key == "MOD_AUTOSAVES") && ParseNonNegInt(val, parsed)) {
+                    ini_.has_mod_autosave_cap = true;
+                    ini_.mod_autosave_cap = parsed;
+                } else if ((key == "MANUAL_SAVE_CAP" || key == "MANUAL_SAVES" || key == "MANUAL_CAP") && ParseNonNegInt(val, parsed)) {
+                    ini_.has_manual_save_cap = true;
+                    ini_.manual_save_cap = parsed;
+                } else if ((key == "AUTOSAVE_CAP" || key == "AUTOSAVE_POOL_CAP") && ParseNonNegInt(val, parsed)) {
+                    ini_.has_legacy_autosave_cap = true;
+                    ini_.legacy_autosave_cap = parsed;
+                } else if ((key == "MAX_TOTAL_SAVES" || key == "MAX_UNLOCKED_SAVES" ||
+                            key == "COMBINED_SAVE_CAP" || key == "COMBINED_CAP") && ParseNonNegInt(val, parsed)) {
+                    ini_.has_max_total_saves = true;
+                    ini_.max_total_saves = parsed;
+                }
             }
         }
         ini_.loaded_from = path.string();
@@ -1413,7 +1653,9 @@ private:
         std::vector<fs::path> candidates;
         if (!plugin_dir_.empty()) candidates.push_back(plugin_dir_ / "GTA6SaveManager.ini");
         if (!host_dir_.empty()) candidates.push_back(host_dir_ / "GTA6SaveManager.ini");
-        candidates.push_back(default_data_dir / "GTA6SaveManager.ini");
+        if (GetEnvUtf8(L"GTA6_SM_TEST_ISOLATE").empty()) {
+            candidates.push_back(default_data_dir / "GTA6SaveManager.ini");
+        }
 
         // Deduplicate & load first existing config (plugin/portable wins over global)
         for (const auto& c : candidates) {
@@ -1438,8 +1680,34 @@ private:
         if (settings_.custom_game_dir.empty() && !ini_.game_dir.empty()) {
             settings_.custom_game_dir = ini_.game_dir;
         }
-        if (!ini_.toggle_hotkey.empty()) settings_.toggle_hotkey = ini_.toggle_hotkey;
-        if (!ini_.autosave_hotkey.empty()) settings_.autosave_hotkey = ini_.autosave_hotkey;
+        if (!ini_.toggle_hotkey.empty() && !IsUnboundHotkey(ini_.toggle_hotkey)) {
+            settings_.toggle_hotkey = ini_.toggle_hotkey;
+        }
+        if (!ini_.autosave_hotkey.empty()) {
+            settings_.autosave_hotkey = IsUnboundHotkey(ini_.autosave_hotkey) ? "Unbound" : ini_.autosave_hotkey;
+        }
+        if (ini_.has_toast_level) {
+            settings_.toast_level = ini_.toast_level;
+            settings_.show_toast_notifications = (ini_.toast_level != ToastLevel::Off);
+        }
+        if (ini_.has_legacy_autosave_cap) {
+            int norm = (ini_.legacy_autosave_cap <= 0) ? 0 : std::clamp(ini_.legacy_autosave_cap, 1, 500);
+            if (!ini_.has_gta_autosave_cap) settings_.gta_autosave_cap = norm;
+            if (!ini_.has_mod_autosave_cap) settings_.mod_autosave_cap = norm;
+        }
+        if (ini_.has_gta_autosave_cap) {
+            settings_.gta_autosave_cap = (ini_.gta_autosave_cap <= 0) ? 0 : std::clamp(ini_.gta_autosave_cap, 1, 500);
+        }
+        if (ini_.has_mod_autosave_cap) {
+            settings_.mod_autosave_cap = (ini_.mod_autosave_cap <= 0) ? 0 : std::clamp(ini_.mod_autosave_cap, 1, 500);
+        }
+        if (ini_.has_manual_save_cap) {
+            settings_.manual_save_cap = (ini_.manual_save_cap <= 0) ? 0 : std::clamp(ini_.manual_save_cap, 1, 1000);
+        }
+        if (ini_.has_max_total_saves) {
+            settings_.max_total_saves = (ini_.max_total_saves <= 0) ? 0 : std::clamp(ini_.max_total_saves, 1, 2000);
+        }
+        SyncLegacyAutosaveCapLocked();
     }
 
     void DetectEnvironment() {
@@ -1770,6 +2038,7 @@ private:
         std::string verified_sha = asav::Sha256Path(dst);
         if (verified_sha != ls.sha256) {
             fs::remove_all(dst, ec);
+            QueueToastLocked("Archive failed SHA-256 verification — live save untouched", ToastLevel::Error);
             return false;
         }
 
@@ -1810,7 +2079,14 @@ private:
         }
 
         records_.push_back(rec);
-        if (IsAutosaveCategory(category)) EvictRotatingAutosavesLocked();
+        SaveOrigin origin = ClassifySaveOrigin(rec);
+        if (origin == SaveOrigin::GtaAutosave) {
+            EvictOriginCapLocked(SaveOrigin::GtaAutosave, settings_.gta_autosave_cap);
+        } else if (origin == SaveOrigin::ModAutosave) {
+            EvictOriginCapLocked(SaveOrigin::ModAutosave, settings_.mod_autosave_cap);
+        } else if (origin == SaveOrigin::Manual) {
+            EvictOriginCapLocked(SaveOrigin::Manual, settings_.manual_save_cap);
+        }
         EnforceMaxTotalSavesLocked();
         SaveLibraryLocked();
         if (out_id) *out_id = rec_id;
@@ -1834,24 +2110,24 @@ private:
         }
     }
 
-    int EvictRotatingAutosavesLocked() {
-        if (settings_.rotating_pool_cap <= 0) return 0;  // 0 = keep all
-        std::vector<size_t> auto_idxs;
+    int EvictOriginCapLocked(SaveOrigin origin, int cap) {
+        if (cap <= 0) return 0;  // 0 = unlimited
+        std::vector<size_t> idxs;
         for (size_t i = 0; i < records_.size(); ++i) {
             const auto& r = records_[i];
-            if (!r.is_deleted && IsAutosaveCategory(r.category) && !r.is_favorite && !r.is_locked) {
-                auto_idxs.push_back(i);
+            if (!r.is_deleted && !r.is_favorite && !r.is_locked && ClassifySaveOrigin(r) == origin) {
+                idxs.push_back(i);
             }
         }
-        if ((int)auto_idxs.size() <= settings_.rotating_pool_cap) return 0;
-        std::sort(auto_idxs.begin(), auto_idxs.end(), [&](size_t a, size_t b) {
+        if ((int)idxs.size() <= cap) return 0;
+        std::sort(idxs.begin(), idxs.end(), [&](size_t a, size_t b) {
             return records_[a].slot_number < records_[b].slot_number;
         });
-        int to_drop = (int)auto_idxs.size() - settings_.rotating_pool_cap;
+        int to_drop = (int)idxs.size() - cap;
         std::error_code ec;
         std::set<size_t> drop_set;
         for (int k = 0; k < to_drop; ++k) {
-            size_t idx = auto_idxs[(size_t)k];
+            size_t idx = idxs[(size_t)k];
             fs::remove_all(archives_dir_ / records_[idx].archive_rel, ec);
             DeleteRecordThumbnail(records_[idx].id);
             drop_set.insert(idx);
@@ -1927,9 +2203,13 @@ private:
         V st = V::Object();
         st.obj["autosave_enabled"] = V::Bool(settings_.autosave_enabled);
         st.obj["autosave_interval_min"] = V::Int(settings_.autosave_interval_min);
+        st.obj["gta_autosave_cap"] = V::Int(settings_.gta_autosave_cap);
+        st.obj["mod_autosave_cap"] = V::Int(settings_.mod_autosave_cap);
+        st.obj["manual_save_cap"] = V::Int(settings_.manual_save_cap);
         st.obj["rotating_pool_cap"] = V::Int(settings_.rotating_pool_cap);
         st.obj["max_total_saves"] = V::Int(settings_.max_total_saves);
-        st.obj["show_toast_notifications"] = V::Bool(settings_.show_toast_notifications);
+        st.obj["toast_level"] = V::String(ToastLevelToString(settings_.toast_level));
+        st.obj["show_toast_notifications"] = V::Bool(settings_.toast_level != ToastLevel::Off);
         st.obj["auto_tag_milestones"] = V::Bool(settings_.auto_tag_milestones);
         st.obj["custom_save_root"] = V::String(settings_.custom_save_root);
         st.obj["custom_runner_dir"] = V::String(settings_.custom_runner_dir);
@@ -2023,9 +2303,41 @@ private:
         if (auto* st = root.get("settings"); st && st->is_object()) {
             if (auto* v = st->get("autosave_enabled")) settings_.autosave_enabled = v->as_bool(false);
             if (auto* v = st->get("autosave_interval_min")) settings_.autosave_interval_min = (int)v->as_int(5);
-            if (auto* v = st->get("rotating_pool_cap")) settings_.rotating_pool_cap = (int)v->as_int(15);
+            bool has_gta_cap = false, has_mod_cap = false, has_legacy_auto_cap = false;
+            int legacy_auto_cap = 15;
+            if (auto* v = st->get("rotating_pool_cap")) {
+                legacy_auto_cap = (int)v->as_int(15);
+                has_legacy_auto_cap = true;
+                settings_.rotating_pool_cap = legacy_auto_cap;
+            }
+            if (auto* v = st->get("gta_autosave_cap")) {
+                settings_.gta_autosave_cap = (int)v->as_int(15);
+                has_gta_cap = true;
+            }
+            if (auto* v = st->get("mod_autosave_cap")) {
+                settings_.mod_autosave_cap = (int)v->as_int(15);
+                has_mod_cap = true;
+            }
+            if (has_legacy_auto_cap) {
+                int norm_legacy = (legacy_auto_cap <= 0) ? 0 : std::clamp(legacy_auto_cap, 1, 500);
+                if (!has_gta_cap) settings_.gta_autosave_cap = norm_legacy;
+                if (!has_mod_cap) settings_.mod_autosave_cap = norm_legacy;
+            }
+            if (auto* v = st->get("manual_save_cap")) settings_.manual_save_cap = (int)v->as_int(0);
             if (auto* v = st->get("max_total_saves")) settings_.max_total_saves = (int)v->as_int(0);
-            if (auto* v = st->get("show_toast_notifications")) settings_.show_toast_notifications = v->as_bool(true);
+            settings_.gta_autosave_cap = (settings_.gta_autosave_cap <= 0) ? 0 : std::clamp(settings_.gta_autosave_cap, 1, 500);
+            settings_.mod_autosave_cap = (settings_.mod_autosave_cap <= 0) ? 0 : std::clamp(settings_.mod_autosave_cap, 1, 500);
+            settings_.manual_save_cap  = (settings_.manual_save_cap  <= 0) ? 0 : std::clamp(settings_.manual_save_cap,  1, 1000);
+            settings_.max_total_saves  = (settings_.max_total_saves  <= 0) ? 0 : std::clamp(settings_.max_total_saves,  1, 2000);
+            SyncLegacyAutosaveCapLocked();
+
+            if (auto* v = st->get("toast_level")) {
+                settings_.toast_level = ParseToastLevel(v->as_string(), ToastLevel::Info);
+                settings_.show_toast_notifications = (settings_.toast_level != ToastLevel::Off);
+            } else if (auto* v = st->get("show_toast_notifications")) {
+                settings_.show_toast_notifications = v->as_bool(true);
+                settings_.toast_level = settings_.show_toast_notifications ? ToastLevel::Info : ToastLevel::Off;
+            }
             if (auto* v = st->get("auto_tag_milestones")) settings_.auto_tag_milestones = v->as_bool(true);
             if (auto* v = st->get("custom_save_root")) settings_.custom_save_root = v->as_string();
             if (auto* v = st->get("custom_runner_dir")) settings_.custom_runner_dir = v->as_string();
@@ -2033,11 +2345,11 @@ private:
             if (auto* v = st->get("custom_game_dir")) settings_.custom_game_dir = v->as_string();
             if (auto* v = st->get("toggle_hotkey")) {
                 std::string hk = v->as_string();
-                if (!hk.empty()) settings_.toggle_hotkey = hk;
+                if (!hk.empty() && !IsUnboundHotkey(hk)) settings_.toggle_hotkey = hk;
             }
             if (auto* v = st->get("autosave_hotkey")) {
                 std::string hk = v->as_string();
-                if (!hk.empty()) settings_.autosave_hotkey = hk;
+                if (!hk.empty()) settings_.autosave_hotkey = IsUnboundHotkey(hk) ? "Unbound" : hk;
             }
             if (auto* v = st->get("last_pre_swap_backup_id")) settings_.last_pre_swap_backup_id = v->as_string();
             if (auto* v = st->get("next_slot_number")) settings_.next_slot_number = (int)v->as_int(1);

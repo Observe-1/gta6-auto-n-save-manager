@@ -1,10 +1,26 @@
 ====================================================================
-  GTA 6 ENHANCED SAVE MANAGER v4.1.1 — NATIVE SINGLE-FILE .ASI MOD
+  GTA 6 ENHANCED SAVE MANAGER v4.2.0 — NATIVE SINGLE-FILE .ASI MOD
 ====================================================================
 
 ONE ~1.1 MB NATIVE C++20 .ASI FILE. ZERO PYTHON. ZERO SETUP.
 
-NEW IN v4.1.1
+NEW IN v4.2.0
+-------------
+- Toast Notification Levels: choose `Off`, `Errors`, `Warnings`, or
+  `Info` in Settings (or `[notifications] toast_level =` in
+  `GTA6SaveManager.ini`). Toasts are color-coded by severity (red for
+  Errors, amber for Warnings, green for Info).
+- Granular Storage Limits: set independent count caps for GTA 6
+  Autosaves (5/10/15/25/50/Unlimited), Mod Autosaves
+  (5/10/15/25/50/Unlimited), Manual Saves (5/10/25/50/100/Unlimited),
+  and Combined Total (10/25/50/100/200/Unlimited) with live unlocked
+  counts. ★ Favorites are always protected and Pre-Swap backups are
+  excluded from the Manual limit.
+- Unbound Autosave Hotkey: pick `Unbound` in Settings -> Hotkeys ->
+  Autosave (or set `autosave = Unbound` in `GTA6SaveManager.ini`) to
+  disable the quick-toggle key completely.
+
+PREVIOUS: v4.1.1
 -------------
 - 100% Accurate Mod Auto vs GTA Auto Tagging: fixed a race where the
   2-second background watcher could consume a pending Mod Autosave
@@ -54,10 +70,10 @@ ALSO INCLUDED FROM v4.0.0
 - Progressive Disclosure: clean player overview by default; SHA-256
   hashes, slot IDs, progress IDs, and exact coordinates live inside the
   one-click `Save Metadata` drawer.
-- Configurable Save Retention Caps + Screenshot Cleanup: set Autosave
-  retention (5/10/15/25/50/All) and Max Unlocked Saves (25/50/100/All);
-  evicted/deleted saves automatically clean up their captured thumbnails
-  while always protecting ★ Favorites.
+- Configurable Save Retention Caps + Screenshot Cleanup: set separate
+  limits for GTA 6 Autosaves, Mod Autosaves, Manual Saves, and Combined
+  Total; evicted/deleted saves automatically clean up their captured
+  thumbnails while always protecting ★ Favorites.
 
 --------------------------------------------------------------------
 OPTION 1: INSTALL VIA VODKA LAUNCHER (RECOMMENDED)
@@ -101,9 +117,13 @@ place a `GTA6SaveManager.ini` beside `GTA6SaveManager.asi` (or in
   [hotkeys]
   toggle = F2
   autosave = F8
+  [notifications]
+  toast_level = info
   [retention]
-  autosave_pool_cap = 15
-  max_unlocked_saves = 0
+  gta_autosave_cap = 15
+  mod_autosave_cap = 15
+  manual_save_cap = 0
+  max_total_saves = 0
 
 OPTIONAL: TRUE IN-ENGINE SILENT AUTOSAVE WITH VISE (NO MOD MENU)
 ----------------------------------------------------------------
@@ -117,7 +137,7 @@ autosaves without any trainer menu, install VISE choosing option:
 CONTROLS
 --------
   F2  or  LB + D-Pad Down  ->  Open / Close In-Game Save Manager
-  F8                       ->  Quick-Toggle Silent Autosave ON / OFF
+  F8 (or Unbound)          ->  Quick-Toggle Silent Autosave ON / OFF
   Esc (when menu open)     ->  Close Menu
   Tip: Use Borderless Windowed display mode for best overlay visibility.
 

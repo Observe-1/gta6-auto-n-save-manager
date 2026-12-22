@@ -2,6 +2,24 @@
 
 All notable changes to **GTA 6 Enhanced Save Manager (VODKA v0.8.1+ / LarpMoreBetter / LARP)** are documented here.
 
+## [v4.2.0] - 2026-12-22
+### Toast Notification Levels, Granular Storage Limits & Unbound Autosave Hotkey
+- **Toast Notification Settings (`Off` / `Errors` / `Warnings` / `Info`):**
+  - Choose exactly which popup toasts appear via **Settings → Hotkeys & Notifications → Toast Alerts** or `GTA6SaveManager.ini` (`[notifications] toast_level = info|warnings|errors|off`).
+  - Toasts are now severity-classified and color-coded (emerald for `Info`, amber for `Warnings` such as skipped/fallback saves, and red for `Errors` such as failed loads or missing live saves), and unread higher-severity alerts are protected from being overwritten by lower-severity info messages.
+  - Backwards-compatible migration from legacy `show_toast_notifications` boolean settings.
+- **Granular Storage Count Limits (Per-Origin + Combined):**
+  - Replaced the single shared autosave cap with **4 independent retention limits** (each `0 = Unlimited`, always protecting `★ Favorites` and locked saves, and automatically cleaning up evicted screenshots):
+    - **GTA 6 Autosaves:** `5 / 10 / 15 / 25 / 50 / Unlimited`
+    - **Mod Autosaves:** `5 / 10 / 15 / 25 / 50 / Unlimited`
+    - **Manual Saves:** `5 / 10 / 25 / 50 / 100 / Unlimited` (excludes Pre-Swap backups kept for Undo)
+    - **Combined Total:** `10 / 25 / 50 / 100 / 200 / Unlimited`
+  - **Autosave** tab now manages **Mod Autosaves** and **GTA 6 Autosaves** separately in sync with **Settings**, showing live `unlocked / cap` counts on every row.
+  - Added full `[retention]` parsing & writing in `GTA6SaveManager.ini` (`gta_autosave_cap`, `mod_autosave_cap`, `manual_save_cap`, `max_total_saves`) plus legacy `rotating_pool_cap` / `autosave_cap` / `autosave_pool_cap` migration.
+- **`Unbound` Autosave Hotkey Option:**
+  - Added **`Unbound`** to **Settings → Hotkeys → Autosave** (also accepts `Unbound` / `None` / `Off` / `Disabled` in `GTA6SaveManager.ini`).
+  - Completely skips key polling when unbound and updates tooltips/footer hints cleanly.
+
 ## [v4.1.1] - 2026-12-22
 ### Rock-Solid Mod Autosave Tagging, Instant Menu Refresh & Save Now Verification
 - **Fixed Mod Autosaves Occasionally Tagged as `GTA AUTO`:** `SyncLiveSaves()` now skips already-archived slots before checking the pending Mod Autosave receipt and uses a two-phase Peek + Commit handshake (consuming the VISE receipt only *after* the new save is verified and archived). Delayed disk flushes (5–30s after `_REQUEST_AUTO_SAVE`) are now tagged **`● MOD AUTO`** 100% of the time.
