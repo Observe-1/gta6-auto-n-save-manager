@@ -426,8 +426,8 @@ int main() {
         assert(mission_art::TimeOfDayPeriod("10:32") == "Morning");
         assert(mission_art::TimeOfDayPeriod("18:45") == "Sunset");
         assert(mission_art::TimeOfDayPeriod("23:10") == "Night");
-        assert(std::string(savemgr::kAppVersion) == "4.2.0");
-        std::printf("[PASS] v4.2.0 Split artwork, GTA 6 weather hash resolver & 12h clock helpers!\n");
+        assert(std::string(savemgr::kAppVersion) == "4.3.0");
+        std::printf("[PASS] v4.3.0 Split artwork, GTA 6 weather hash resolver & 12h clock helpers!\n");
     }
 
     // 11. Regression test: Cross-runner stale override guard + Inline VISE Luau hot-reload
@@ -759,6 +759,66 @@ int main() {
             assert(is.max_total_saves == 40);
         }
         std::printf("[PASS] v4.2.0 Toast levels, granular storage caps, Unbound hotkey, INI & legacy migration!\n");
+    }
+
+    // 14. v4.3.0 tests: Extended autosave intervals (>30m up to 1 year), 64-bit ms safety,
+    //     countdown/label formatting, and [autosave] INI round-trip
+    {
+        assert(savemgr::FormatIntervalLabel(45) == "45 min");
+        assert(savemgr::FormatIntervalLabel(60) == "1h");
+        assert(savemgr::FormatIntervalLabel(90) == "1h 30m");
+        assert(savemgr::FormatIntervalLabel(240) == "4h");
+        assert(savemgr::FormatIntervalLabel(1440) == "1d");
+        assert(savemgr::FormatIntervalLabel(1500) == "1d 1h");
+        assert(savemgr::FormatCountdown(45) == "00:45");
+        assert(savemgr::FormatCountdown(3661) == "1:01:01");
+        assert(savemgr::FormatCountdown(90061) == "1d 01:01:01");
+
+        // Verify 50,000 min (> 35,791 min 32-bit int ms overflow threshold!) works cleanly & persists
+        fs::path ext_data = tmp / "v43_ext_data";
+        fs::path ext_runner = tmp / "v43_runner";
+        fs::create_directories(ext_runner / "plugins", ec);
+        { std::ofstream f(ext_runner / "plugins" / "vise-luau.asi"); f << "stub"; }
+        {
+            savemgr::SaveManager emgr(ext_data, ext_runner / "plugins", ext_runner);
+            emgr.SetAutosaveEnabled(true);
+            emgr.SetAutosaveInterval(50000);
+            assert(emgr.GetSettings().autosave_interval_min == 50000);
+            int64_t rem = emgr.GetAutosaveRemainingSec();
+            assert(rem > 2999900LL && rem <= 3000000LL);
+
+            // Check VISE Luau script got exact 64-bit ms (3000000000), not signed 32-bit overflow
+            std::ifstream sf(ext_runner / "scripts" / "gta6_save_manager_autosave.luau");
+            std::stringstream sss; sss << sf.rdbuf();
+            assert(sss.str().find("local CFG_INTERVAL_MS = 3000000000\n") != std::string::npos);
+
+            // Check INI round-trip
+            std::ifstream ini_f(ext_data / "GTA6SaveManager.ini");
+            std::stringstream iss; iss << ini_f.rdbuf();
+            assert(iss.str().find("[autosave]") != std::string::npos);
+            assert(iss.str().find("enabled = true") != std::string::npos);
+            assert(iss.str().find("interval_min = 50000") != std::string::npos);
+
+            // Clamp above 1 year (525,600 min)
+            emgr.SetAutosaveInterval(999999);
+            assert(emgr.GetSettings().autosave_interval_min == savemgr::kMaxAutosaveIntervalMin);
+        }
+
+        // Reload via [autosave] INI override
+        fs::path ext_ini_dir = tmp / "v43_ini_plugin";
+        fs::create_directories(ext_ini_dir, ec);
+        {
+            std::ofstream f(ext_ini_dir / "GTA6SaveManager.ini");
+            f << "[autosave]\n"
+              << "enabled = true\n"
+              << "interval_min = 240\n";
+        }
+        {
+            savemgr::SaveManager imgr(tmp / "v43_ini_data", ext_ini_dir, ext_ini_dir);
+            assert(imgr.GetSettings().autosave_enabled == true);
+            assert(imgr.GetSettings().autosave_interval_min == 240);
+        }
+        std::printf("[PASS] v4.3.0 Extended autosave intervals (64-bit ms, up to 1 year), formatting & [autosave] INI!\n");
     }
 
     fs::remove_all(tmp, ec);

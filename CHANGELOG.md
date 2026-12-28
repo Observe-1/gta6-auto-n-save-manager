@@ -2,6 +2,13 @@
 
 All notable changes to **GTA 6 Enhanced Save Manager (VODKA v0.8.1+ / LarpMoreBetter / LARP)** are documented here.
 
+## [v4.3.0] - 2026-12-28
+### Extended Autosave Intervals (Beyond 30 min, Custom Up to 1 Year) & `[autosave]` INI
+- **Extended Autosave Interval Presets (Beyond 30 Minutes):** Expanded the **Autosave** tab interval bar from `2 / 5 / 10 / 15 / 30 min` to **`2m / 5m / 10m / 15m / 30m / 45m / 1h / 2h / 4h`**.
+- **Custom Interval Steppers (`-15m` / `-1m` / `+1m` / `+15m` / `+1h`):** Fine-tune any custom interval from `1 min` up to **`525,600 min` (1 year)** directly in the overlay, with clean `H:MM:SS` / `Dd HH:MM:SS` countdown display and 64-bit millisecond calculation (no 32-bit overflow above 24.8 days).
+- **`[autosave]` Section in `GTA6SaveManager.ini`:** Persists and reads `enabled = true|false` and `interval_min = <1..525600>` directly in `GTA6SaveManager.ini` alongside `library.json`.
+- **Includes Everything from `v4.2.0`:** Toast notification levels (`Off` / `Errors` / `Warnings` / `Info`), granular storage count limits (**GTA 6 Autosaves**, **Mod Autosaves**, **Manual Saves**, **Combined Total**), **`Unbound`** autosave hotkey option, explicit `Manual` origin preservation, and isolated test handling.
+
 ## [v4.2.0] - 2026-12-22
 ### Toast Notification Levels, Granular Storage Limits & Unbound Autosave Hotkey
 - **Toast Notification Settings (`Off` / `Errors` / `Warnings` / `Info`):**

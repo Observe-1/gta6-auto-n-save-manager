@@ -322,7 +322,7 @@ private:
         hwnd_ = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_APPWINDOW,
             L"GTA6SaveMgrNativeOverlayV4",
-            L"GTA 6 Save Manager v4.2.0",
+            L"GTA 6 Save Manager v4.3.0",
             WS_POPUP,
             80, 60, 1340, 840,
             nullptr, nullptr, hInst_, this);
@@ -480,7 +480,7 @@ private:
                 lx += 40;
             }
             DrawTextUtf8(hdc, "Save Manager", {lx, 12, lx + 140, 36}, T_PRIMARY, f_title_);
-            DrawTextUtf8(hdc, "v4.2.0  •  " + mgr_.RunnerName(), {lx, 35, lx + 210, 52}, T_MUTED, f_small_);
+            DrawTextUtf8(hdc, "v4.3.0  •  " + mgr_.RunnerName(), {lx, 35, lx + 210, 52}, T_MUTED, f_small_);
 
             // 4 Clean Center Navigation Tabs with crisp underline indicator
             struct NavItem { Tab t; const char* id; const char* lbl; const char* tip; };
@@ -1294,23 +1294,41 @@ private:
         g.DrawLine(&divPen, x, cy, x + innerW, cy);
         cy += 16;
 
-        // Interval Picker
-        DrawTextUtf8(hdc, "Save every", {x, cy, x + 160, cy + 20}, T_SECONDARY, f_bold_);
-        cy += 26;
-        int presets[] = {2, 5, 10, 15, 30};
+        // Interval Picker (presets 2m..4h + custom steppers up to 1 year / 525,600 min)
+        DrawTextUtf8(hdc, "Save every", {x, cy, x + 120, cy + 22}, T_SECONDARY, f_bold_);
+        std::string curIntLbl = "Current: " + savemgr::FormatIntervalLabel(st.autosave_interval_min);
+        DrawTextUtf8(hdc, curIntLbl, {x + innerW - 390, cy, x + innerW - 236, cy + 22},
+                     T_ACCENT, f_small_, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        struct IntStep { int delta; const char* lbl; int w; const char* tip; };
+        IntStep steps[] = {
+            {-15, "-15m", 46, "Decrease autosave interval by 15 minutes."},
+            {-1,  "-1m",  40, "Decrease autosave interval by 1 minute."},
+            {1,   "+1m",  40, "Increase autosave interval by 1 minute."},
+            {15,  "+15m", 46, "Increase autosave interval by 15 minutes."},
+            {60,  "+1h",  40, "Increase autosave interval by 1 hour (or edit [autosave] interval_min in INI for up to 525,600 min)."},
+        };
+        int sx = x + innerW - 228;
+        for (const auto& sp : steps) {
+            DrawPillBtn(g, hdc, {sx, cy, sx + sp.w, cy + 22},
+                        "int_adj_" + std::to_string(sp.delta), sp.lbl, sp.tip,
+                        C_CARD_SUB(), C_CARD_HOV(), T_SECONDARY, C_HAIRLINE(), 6.0f, f_small_);
+            sx += sp.w + 4;
+        }
+        cy += 28;
+        int presets[] = {2, 5, 10, 15, 30, 45, 60, 120, 240};
         int px = x;
         for (int m : presets) {
             bool act = (st.autosave_interval_min == m);
-            DrawPillBtn(g, hdc, {px, cy, px + 96, cy + 34}, "int_" + std::to_string(m),
-                        std::to_string(m) + " min",
-                        "Trigger a silent autosave every " + std::to_string(m) + " minutes.",
+            std::string plbl = (m >= 60) ? (std::to_string(m / 60) + "h") : (std::to_string(m) + "m");
+            DrawPillBtn(g, hdc, {px, cy, px + 72, cy + 32}, "int_" + std::to_string(m), plbl,
+                        "Trigger a silent autosave every " + savemgr::FormatIntervalLabel(m) + ".",
                         act ? C_ACCENT_BG() : C_CARD_SUB(), act ? C_ACCENT_BG() : C_CARD_HOV(),
                         act ? T_ACCENT : T_SECONDARY,
-                        act ? Gdiplus::Color(130, 56, 189, 248) : C_HAIRLINE(), 9.0f, f_bold_);
-            px += 106;
+                        act ? Gdiplus::Color(130, 56, 189, 248) : C_HAIRLINE(), 8.0f, f_bold_);
+            px += 79;
         }
 
-        cy += 48;
+        cy += 46;
 
         auto draw_cap_row = [&](const char* label, const char* id_prefix, const char* kind_name,
                                 int current_cap, int current_cnt) {
@@ -1347,13 +1365,10 @@ private:
         cy += 16;
 
         // Live Countdown + Save Now CTA
-        int rem = mgr_.GetAutosaveRemainingSec();
-        char cbuf[96];
-        if (st.autosave_enabled) {
-            std::snprintf(cbuf, sizeof(cbuf), "Next silent autosave in %02d:%02d", rem / 60, rem % 60);
-        } else {
-            std::snprintf(cbuf, sizeof(cbuf), "Autosave is currently paused");
-        }
+        int64_t rem = mgr_.GetAutosaveRemainingSec();
+        std::string cbuf = st.autosave_enabled
+                               ? ("Next silent autosave in " + savemgr::FormatCountdown(rem))
+                               : "Autosave is currently paused";
         DrawTextUtf8(hdc, cbuf, {x, cy, x + innerW - 150, cy + 24},
                      st.autosave_enabled ? T_GREEN : T_MUTED, f_title_);
         std::string capDesc = "Mod Auto: " + (st.mod_autosave_cap == 0 ? "∞" : std::to_string(st.mod_autosave_cap)) +
@@ -1721,7 +1736,7 @@ private:
                     "Open mission_art folder to view captured mission images or drop custom JPG/PNG art.", C_CARD_SUB(), C_CARD_HOV(), T_ACCENT, C_HAIRLINE(), 8.0f, f_small_);
 
         my += 42;
-        DrawTextUtf8(hdc, "GTA 6 Enhanced Save Manager v4.2.0  •  Native C++20 Single-File .ASI  •  MIT Open Source  •  github.com/Observe-1/gta6-auto-n-save-manager",
+        DrawTextUtf8(hdc, "GTA 6 Enhanced Save Manager v4.3.0  •  Native C++20 Single-File .ASI  •  MIT Open Source  •  github.com/Observe-1/gta6-auto-n-save-manager",
                      {x, my, x + cw, my + 20}, T_MUTED, f_small_);
     }
 
@@ -1851,10 +1866,16 @@ private:
                                  ? "Requested silent autosave via VISE (GTA 6 may skip if paused, mid-mission, or within ~2m of last autosave)."
                                  : "Silent background snapshot archived.";
             RefreshData();
+        } else if (id.rfind("int_adj_", 0) == 0) {
+            int delta = std::atoi(id.c_str() + 8);
+            int cur = mgr_.GetSettings().autosave_interval_min;
+            int next = std::clamp(cur + delta, 1, savemgr::kMaxAutosaveIntervalMin);
+            mgr_.SetAutosaveInterval(next);
+            status_banner_ = "Autosave interval set to " + savemgr::FormatIntervalLabel(next) + ".";
         } else if (id.rfind("int_", 0) == 0) {
             int mins = std::atoi(id.c_str() + 4);
             mgr_.SetAutosaveInterval(mins);
-            status_banner_ = "Autosave interval set to " + std::to_string(mins) + " min.";
+            status_banner_ = "Autosave interval set to " + savemgr::FormatIntervalLabel(mins) + ".";
         } else if (id.rfind("gcap_", 0) == 0) {
             int cap = std::atoi(id.c_str() + 5);
             int pruned = mgr_.SetGtaAutosaveCap(cap);

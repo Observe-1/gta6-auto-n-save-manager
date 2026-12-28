@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/promo/promo-hero-banner.jpg" alt="GTA 6 Enhanced Save Manager v4.1.1" width="100%" />
+  <img src="docs/promo/promo-hero-banner.jpg" alt="GTA 6 Enhanced Save Manager v4.3.0" width="100%" />
 </p>
 
-# GTA 6 Enhanced Save Manager **v4.1.1**
+# GTA 6 Enhanced Save Manager **v4.3.0**
 
 A lightweight, **single-file native C++20 `.asi` mod** (`~1.1 MB`) for **Grand Theft Auto VI on PC** — compatible with **VODKA v0.8.1+**, **LarpMoreBetter**, **LARP**, and custom runners on Windows 11.
 
@@ -16,16 +16,16 @@ A lightweight, **single-file native C++20 `.asi` mod** (`~1.1 MB`) for **Grand T
 
 ---
 
-## Downloads (`v4.1.1`)
+## Downloads (`v4.3.0`)
 
 | Source | Link | Files |
 | :--- | :--- | :--- |
-| **GitHub Releases (Official)** | [Releases (Latest — v4.1.1)](https://github.com/Observe-1/gta6-auto-n-save-manager/releases/latest) | `GTA6SaveManager.asi`, `GTA6-Enhanced-Save-Manager-v4.1.1.zip`, `SHA256SUMS.txt` |
-| **LibertyCity** | [Enhanced Save Manager & Silent Autosaver v4.1.1](https://libertycity.net/files/gta-6/250717-enhanced-save-manager-silent-autosaver.html) | `GTA6-Enhanced-Save-Manager-v4.1.1.zip` |
-| **GTA6-Mods.io** | [Enhanced Save Manager & Silent Autosaver](https://gta6-mods.io/mods/enhanced-save-manager-silent-autosaver-vodka-larpmorebetter) | `GTA6-Enhanced-Save-Manager-v4.1.1.zip` |
-| **GTAVIKI** | [Enhanced Save Manager & Silent Autosaver](https://gtaviki.com/mods/120/Enhanced-Save-Manager-Silent-Autosaver-VODKA-LarpMoreBetter-VISE) | `GTA6-Enhanced-Save-Manager-v4.1.1.zip` |
+| **GitHub Releases (Official)** | [Releases (Latest — v4.3.0)](https://github.com/Observe-1/gta6-auto-n-save-manager/releases/latest) | `GTA6SaveManager.asi`, `GTA6-Enhanced-Save-Manager-v4.3.0.zip`, `SHA256SUMS.txt` |
+| **LibertyCity** | [Enhanced Save Manager & Silent Autosaver v4.3.0](https://libertycity.net/files/gta-6/250717-enhanced-save-manager-silent-autosaver.html) | `GTA6-Enhanced-Save-Manager-v4.3.0.zip` |
+| **GTA6-Mods.io** | [Enhanced Save Manager & Silent Autosaver](https://gta6-mods.io/mods/enhanced-save-manager-silent-autosaver-vodka-larpmorebetter) | `GTA6-Enhanced-Save-Manager-v4.3.0.zip` |
+| **GTAVIKI** | [Enhanced Save Manager & Silent Autosaver](https://gtaviki.com/mods/120/Enhanced-Save-Manager-Silent-Autosaver-VODKA-LarpMoreBetter-VISE) | `GTA6-Enhanced-Save-Manager-v4.3.0.zip` |
 
-- **Direct `v4.1.1` Tag:** [github.com/.../releases/tag/v4.1.1](https://github.com/Observe-1/gta6-auto-n-save-manager/releases/tag/v4.1.1)
+- **Direct `v4.3.0` Tag:** [github.com/.../releases/tag/v4.3.0](https://github.com/Observe-1/gta6-auto-n-save-manager/releases/tag/v4.3.0)
 - **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 - **License:** MIT ([LICENSE](LICENSE) · [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md))
 
@@ -43,13 +43,14 @@ A lightweight, **single-file native C++20 `.asi` mod** (`~1.1 MB`) for **Grand T
 
 ---
 
-## What's New in `v4.2.0` *(on `main`, not yet released)*
+## What's New in `v4.3.0`
 
-- **Toast Notification Settings (`Off` / `Errors` / `Warnings` / `Info`):** Pick your popup alert verbosity in **Settings → Hotkeys & Notifications → Toast Alerts** (or `[notifications] toast_level =` in `GTA6SaveManager.ini`). Alerts are color-coded by severity (red = error, amber = warning, green = info).
-- **Granular Storage Count Limits:** Independent caps for **GTA 6 Autosaves**, **Mod Autosaves**, **Manual Saves** *(excluding Pre-Swap backups)*, and **Combined Total** saves, each with live `unlocked / cap` readouts, automatic screenshot cleanup, and full `★ Favorite` protection.
-- **`Unbound` Autosave Hotkey:** Disable the autosave toggle hotkey completely via **Settings → Hotkeys → Autosave → `Unbound`** (or `autosave = Unbound` in `GTA6SaveManager.ini`).
+- **Extended Autosave Intervals (Beyond 30 min, Custom Up to 1 Year):** Presets expanded from `2–30m` to **`2m / 5m / 10m / 15m / 30m / 45m / 1h / 2h / 4h`**, plus **`-15m / -1m / +1m / +15m / +1h`** stepper buttons, `H:MM:SS` / `Dd HH:MM:SS` countdowns, 64-bit millisecond math, and `[autosave] enabled` / `interval_min` support in `GTA6SaveManager.ini` (up to `525,600 min`).
+- **Toast Notification Settings (`Off` / `Errors` / `Warnings` / `Info`):** *(from v4.2.0)* Pick your popup alert verbosity in **Settings → Hotkeys & Notifications → Toast Alerts** (or `[notifications] toast_level =` in `GTA6SaveManager.ini`). Alerts are color-coded by severity (red = error, amber = warning, green = info).
+- **Granular Storage Count Limits:** *(from v4.2.0)* Independent caps (including **`Unlimited`**) for **GTA 6 Autosaves**, **Mod Autosaves**, **Manual Saves** *(excluding Pre-Swap backups)*, and **Combined Total** saves, each with live `unlocked / cap` readouts, automatic screenshot cleanup, and full `★ Favorite` protection.
+- **`Unbound` Autosave Hotkey:** *(from v4.2.0)* Disable the autosave toggle hotkey completely via **Settings → Hotkeys → Autosave → `Unbound`** (or `autosave = Unbound` in `GTA6SaveManager.ini`).
 
-## What's New in `v4.1.1` *(Latest Published Release)*
+## Previous Highlights (`v4.1.1`)
 
 - **100% Accurate `Mod Auto` vs `GTA Auto` Classification:** Fixed a timing race where the background watcher could burn the pending VISE receipt on the previously archived slot while GTA 6 was still flushing the new save to disk — mod-triggered saves now stay tagged **`● MOD AUTO`** even when GTA 6 finishes writing 15–30 seconds later.
 - **Instant Live Menu Auto-Refresh (Even When Rotating Cap Is Full):** Replaced record-count polling with a monotonic library revision counter so newly saved slots appear immediately in the open menu even when the rotating autosave cap evicts an older save.
@@ -65,7 +66,7 @@ A lightweight, **single-file native C++20 `.asi` mod** (`~1.1 MB`) for **Grand T
   - Custom per-mission artwork supported via **`Set Mission Art...`**.
 - **Clean 4-Tab Layout & Progressive Disclosure:**
   - **`Saves`:** Visual save cards, filter pills, side-by-side art, Completion %, Money, Playtime, Garage & Outfits, and Compare Diff.
-  - **`Autosave`:** Modern pill toggle, interval presets (`2 / 5 / 10 / 15 / 30 min`), and separate retention caps for **Mod Autosaves** and **GTA 6 Autosaves**.
+  - **`Autosave`:** Modern pill toggle, extended interval presets (**`2m / 5m / 10m / 15m / 30m / 45m / 1h / 2h / 4h`**) + custom steppers (up to 1 year), and separate retention caps (**`5–50` or `Unlimited`**) for **Mod Autosaves** and **GTA 6 Autosaves**.
   - **`History`:** Unified Story Timeline and Deleted Saves (Restore Bin with `Empty Trash`).
   - **`Settings`:** Auto-detected paths, hotkey pickers (including **`Unbound`** for Autosave), toast alert level (`Off / Errors / Warnings / Info`), granular save limits (**GTA 6 Autosaves**, **Mod Autosaves**, **Manual Saves**, **Combined Total**), `Verify All Saves`, `Clean Duplicates`, `Refresh Save Info`, and folder shortcuts.
   - Technical details (SHA-256 hash, `SARC0000` container/version, coordinates, UTC timestamps) stay tucked inside the one-click **`Save Metadata ▾`** drawer.
@@ -86,7 +87,7 @@ A lightweight, **single-file native C++20 `.asi` mod** (`~1.1 MB`) for **Grand T
 
 ### Option 1: Install via VODKA Launcher (Recommended)
 
-1. Download **`GTA6SaveManager.asi`** (or extract it from **`GTA6-Enhanced-Save-Manager-v4.1.1.zip`**) from [GitHub Releases](https://github.com/Observe-1/gta6-auto-n-save-manager/releases/latest) or [LibertyCity](https://libertycity.net/files/gta-6/250717-enhanced-save-manager-silent-autosaver.html).
+1. Download **`GTA6SaveManager.asi`** (or extract it from **`GTA6-Enhanced-Save-Manager-v4.3.0.zip`**) from [GitHub Releases](https://github.com/Observe-1/gta6-auto-n-save-manager/releases/latest) or [LibertyCity](https://libertycity.net/files/gta-6/250717-enhanced-save-manager-silent-autosaver.html).
 2. Open **VODKA Launcher → Mods → Open Mods Folder** and place `GTA6SaveManager.asi` inside `mods\`.
 3. Click **Refresh**, toggle **`GTA6SaveManager.asi`** **ON**, and press **Play**.
 4. In-game, press **`F2`** (or Xbox **`LB + D-Pad Down`**) to open Save Manager.
@@ -136,6 +137,10 @@ game_dir =
 [hotkeys]
 toggle = F2
 autosave = F8
+
+[autosave]
+enabled = false
+interval_min = 5
 
 [notifications]
 toast_level = info
@@ -207,7 +212,7 @@ powershell -ExecutionPolicy Bypass -File .\Package-Release.ps1
 Compiles `native_asi/dllmain.cpp` + `native_asi/resource.rc`, runs the native C++ unit tests (`native_asi/test_native.cpp`), and outputs:
 - `dist/GTA6SaveManager.asi`
 - `dist/README.txt`
-- `dist/GTA6-Enhanced-Save-Manager-v4.2.0.zip`
+- `dist/GTA6-Enhanced-Save-Manager-v4.3.0.zip`
 - `dist/SHA256SUMS.txt`
 
 *(See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for MIT attributions. The legacy Python Desktop Companion App remains available via `main.py` / `Start-Companion-App.cmd`.)*

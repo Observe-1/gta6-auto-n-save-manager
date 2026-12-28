@@ -27,7 +27,8 @@ namespace fs = std::filesystem;
 
 namespace savemgr {
 
-inline const char* kAppVersion = "4.2.0";
+inline const char* kAppVersion = "4.3.0";
+inline constexpr int kMaxAutosaveIntervalMin = 525600;  // Up to 1 year (365 days), safe in int64_t ms
 
 inline std::string Trim(std::string s) {
     auto is_ws = [](unsigned char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
@@ -303,8 +304,41 @@ inline bool ParseNonNegInt(const std::string& raw, int& out) {
     char* endp = nullptr;
     long v = std::strtol(s.c_str(), &endp, 10);
     if (endp == s.c_str() || *endp != '\0' || v < 0) return false;
-    out = (int)std::min<long>(v, 10000);
+    out = (int)std::min<long>(v, kMaxAutosaveIntervalMin);
     return true;
+}
+
+inline bool ParseBoolValue(const std::string& raw, bool& out) {
+    std::string k = ToUpperAscii(Trim(raw));
+    if (k == "1" || k == "TRUE" || k == "YES" || k == "ON" || k == "ENABLED") { out = true; return true; }
+    if (k == "0" || k == "FALSE" || k == "NO" || k == "OFF" || k == "DISABLED") { out = false; return true; }
+    return false;
+}
+
+inline std::string FormatIntervalLabel(int mins) {
+    mins = std::clamp(mins, 1, kMaxAutosaveIntervalMin);
+    if (mins < 60) return std::to_string(mins) + " min";
+    int d = mins / 1440;
+    int h = (mins % 1440) / 60;
+    int m = mins % 60;
+    std::string out;
+    if (d > 0) out += std::to_string(d) + "d";
+    if (h > 0) out += (out.empty() ? "" : " ") + std::to_string(h) + "h";
+    if (m > 0) out += (out.empty() ? "" : " ") + std::to_string(m) + "m";
+    return out;
+}
+
+inline std::string FormatCountdown(int64_t rem_sec) {
+    if (rem_sec < 0) rem_sec = 0;
+    int64_t d = rem_sec / 86400;
+    int64_t h = (rem_sec % 86400) / 3600;
+    int64_t m = (rem_sec % 3600) / 60;
+    int64_t s = rem_sec % 60;
+    char buf[64];
+    if (d > 0) std::snprintf(buf, sizeof(buf), "%lldd %02lld:%02lld:%02lld", (long long)d, (long long)h, (long long)m, (long long)s);
+    else if (h > 0) std::snprintf(buf, sizeof(buf), "%lld:%02lld:%02lld", (long long)h, (long long)m, (long long)s);
+    else std::snprintf(buf, sizeof(buf), "%02lld:%02lld", (long long)m, (long long)s);
+    return buf;
 }
 
 struct OriginCounts {
@@ -347,6 +381,10 @@ struct IniOverrides {
     std::string data_dir;
     std::string toggle_hotkey;
     std::string autosave_hotkey;
+    bool has_autosave_enabled = false;
+    bool autosave_enabled = false;
+    bool has_autosave_interval_min = false;
+    int autosave_interval_min = 5;
     bool has_toast_level = false;
     ToastLevel toast_level = ToastLevel::Info;
     bool has_gta_autosave_cap = false;
@@ -574,6 +612,9 @@ public:
           << "[hotkeys]\n"
           << "toggle = " << (s.toggle_hotkey.empty() ? "F2" : s.toggle_hotkey) << "\n"
           << "autosave = " << (s.autosave_hotkey.empty() ? "F8" : (IsUnboundHotkey(s.autosave_hotkey) ? "Unbound" : s.autosave_hotkey)) << "\n\n"
+          << "[autosave]\n"
+          << "enabled = " << (s.autosave_enabled ? "true" : "false") << "\n"
+          << "interval_min = " << std::clamp(s.autosave_interval_min, 1, kMaxAutosaveIntervalMin) << "\n\n"
           << "[notifications]\n"
           << "toast_level = " << ToastLevelToString(s.toast_level) << "\n\n"
           << "[retention]\n"
@@ -606,17 +647,19 @@ public:
             ResetAutosaveDeadlineLocked();
             SaveLibraryLocked();
         }
+        WriteIniConfig();
         WriteViseConfig(0, "none");
     }
 
     void SetAutosaveInterval(int minutes) {
-        minutes = std::clamp(minutes, 1, 120);
+        minutes = std::clamp(minutes, 1, kMaxAutosaveIntervalMin);
         {
             std::lock_guard<std::mutex> lk(mtx_);
             settings_.autosave_interval_min = minutes;
             ResetAutosaveDeadlineLocked();
             SaveLibraryLocked();
         }
+        WriteIniConfig();
         WriteViseConfig(0, "none");
     }
 
@@ -754,16 +797,16 @@ public:
         return removed;
     }
 
-    int GetAutosaveRemainingSec() const {
+    int64_t GetAutosaveRemainingSec() const {
         std::lock_guard<std::mutex> lk(mtx_);
         if (!settings_.autosave_enabled) return 0;
         auto now = std::chrono::steady_clock::now();
         if (autosave_next_fire_ == std::chrono::steady_clock::time_point{}) {
-            return settings_.autosave_interval_min * 60;
+            return (int64_t)std::clamp(settings_.autosave_interval_min, 1, kMaxAutosaveIntervalMin) * 60LL;
         }
         if (now >= autosave_next_fire_) return 0;
         auto diff = std::chrono::duration_cast<std::chrono::seconds>(autosave_next_fire_ - now).count();
-        return (int)std::max<int64_t>(0, diff);
+        return std::max<int64_t>(0, diff);
     }
 
     std::string GetAutosaveStatus() const {
@@ -1474,7 +1517,7 @@ private:
 
     void ResetAutosaveDeadlineLocked() {
         if (settings_.autosave_enabled) {
-            int mins = std::clamp(settings_.autosave_interval_min, 1, 120);
+            int mins = std::clamp(settings_.autosave_interval_min, 1, kMaxAutosaveIntervalMin);
             autosave_next_fire_ = std::chrono::steady_clock::now() + std::chrono::minutes(mins);
         } else {
             autosave_next_fire_ = std::chrono::steady_clock::time_point{};
@@ -1619,6 +1662,17 @@ private:
             } else if (section == "HOTKEYS") {
                 if (key == "TOGGLE" && !val.empty()) ini_.toggle_hotkey = val;
                 else if (key == "AUTOSAVE" && !val.empty()) ini_.autosave_hotkey = val;
+            } else if (section == "AUTOSAVE") {
+                bool bval = false;
+                int parsed = 0;
+                if (key == "ENABLED" && ParseBoolValue(val, bval)) {
+                    ini_.has_autosave_enabled = true;
+                    ini_.autosave_enabled = bval;
+                } else if ((key == "INTERVAL_MIN" || key == "INTERVAL_MINUTES" || key == "INTERVAL") &&
+                           ParseNonNegInt(val, parsed) && parsed >= 1) {
+                    ini_.has_autosave_interval_min = true;
+                    ini_.autosave_interval_min = std::clamp(parsed, 1, kMaxAutosaveIntervalMin);
+                }
             } else if (section == "NOTIFICATIONS") {
                 if ((key == "TOAST_LEVEL" || key == "TOASTS" || key == "LEVEL") && !val.empty()) {
                     ini_.has_toast_level = true;
@@ -1685,6 +1739,12 @@ private:
         }
         if (!ini_.autosave_hotkey.empty()) {
             settings_.autosave_hotkey = IsUnboundHotkey(ini_.autosave_hotkey) ? "Unbound" : ini_.autosave_hotkey;
+        }
+        if (ini_.has_autosave_enabled) {
+            settings_.autosave_enabled = ini_.autosave_enabled;
+        }
+        if (ini_.has_autosave_interval_min) {
+            settings_.autosave_interval_min = std::clamp(ini_.autosave_interval_min, 1, kMaxAutosaveIntervalMin);
         }
         if (ini_.has_toast_level) {
             settings_.toast_level = ini_.toast_level;
@@ -1892,7 +1952,7 @@ private:
         fs::path lib = scripts / "lib";
         fs::create_directories(lib, ec);
         AppSettings s = GetSettings();
-        int interval_ms = std::clamp(s.autosave_interval_min, 1, 120) * 60 * 1000;
+        int64_t interval_ms = (int64_t)std::clamp(s.autosave_interval_min, 1, kMaxAutosaveIntervalMin) * 60LL * 1000LL;
 
         // Keep legacy lib/save_mgr_cfg.luau updated for backwards compatibility
         {
@@ -2302,7 +2362,9 @@ private:
 
         if (auto* st = root.get("settings"); st && st->is_object()) {
             if (auto* v = st->get("autosave_enabled")) settings_.autosave_enabled = v->as_bool(false);
-            if (auto* v = st->get("autosave_interval_min")) settings_.autosave_interval_min = (int)v->as_int(5);
+            if (auto* v = st->get("autosave_interval_min")) {
+                settings_.autosave_interval_min = std::clamp((int)v->as_int(5), 1, kMaxAutosaveIntervalMin);
+            }
             bool has_gta_cap = false, has_mod_cap = false, has_legacy_auto_cap = false;
             int legacy_auto_cap = 15;
             if (auto* v = st->get("rotating_pool_cap")) {

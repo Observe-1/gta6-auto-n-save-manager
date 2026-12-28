@@ -1,11 +1,20 @@
 ====================================================================
-  GTA 6 ENHANCED SAVE MANAGER v4.2.0 — NATIVE SINGLE-FILE .ASI MOD
+  GTA 6 ENHANCED SAVE MANAGER v4.3.0 — NATIVE SINGLE-FILE .ASI MOD
 ====================================================================
 
-ONE ~1.1 MB NATIVE C++20 .ASI FILE. ZERO PYTHON. ZERO SETUP.
+ONE ~1.2 MB NATIVE C++20 .ASI FILE. ZERO PYTHON. ZERO SETUP.
 
-NEW IN v4.2.0
+NEW IN v4.3.0
 -------------
+- Extended Autosave Intervals (Beyond 30 Minutes): new presets
+  `2m / 5m / 10m / 15m / 30m / 45m / 1h / 2h / 4h` plus custom stepper
+  buttons (`-15m / -1m / +1m / +15m / +1h`) supporting 1 minute up to
+  525,600 minutes (1 year) with `H:MM:SS` / `Dd HH:MM:SS` countdowns.
+- `[autosave]` INI Support: configure `enabled = true|false` and
+  `interval_min = <1..525600>` directly in `GTA6SaveManager.ini`.
+
+INCLUDED FROM v4.2.0
+--------------------
 - Toast Notification Levels: choose `Off`, `Errors`, `Warnings`, or
   `Info` in Settings (or `[notifications] toast_level =` in
   `GTA6SaveManager.ini`). Toasts are color-coded by severity (red for
@@ -117,6 +126,9 @@ place a `GTA6SaveManager.ini` beside `GTA6SaveManager.asi` (or in
   [hotkeys]
   toggle = F2
   autosave = F8
+  [autosave]
+  enabled = false
+  interval_min = 5
   [notifications]
   toast_level = info
   [retention]
